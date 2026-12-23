@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900" font-family="Times New Roman, Times, serif" fill="#111">
+<rect width="1600" height="900" fill="#fff"/>
+<rect x="30" y="60" width="230" height="560" fill="none" stroke="#777" stroke-width="1" stroke-dasharray="2 4"/>
+<text x="40" y="82" font-size="17" text-anchor="start" font-style="italic">(a) Event sources</text>
+<rect x="50" y="120" width="190" height="100" rx="3" fill="#fff" stroke="#111" stroke-width="1.3"/>
+<text x="145.0" y="152.0" font-size="20" text-anchor="middle" font-weight="700">Simulated fleet</text>
+<text x="145.0" y="175.0" font-size="16" text-anchor="middle" >SimPy, 240 robots</text>
+<text x="145.0" y="195.0" font-size="16" text-anchor="middle" >hidden true causes</text>
+<rect x="50" y="280" width="190" height="100" rx="3" fill="#fff" stroke="#111" stroke-width="1.3"/>
+<text x="145.0" y="312.0" font-size="20" text-anchor="middle" font-weight="700">Recorded logs</text>
+<text x="145.0" y="335.0" font-size="16" text-anchor="middle" >PUDU dataset</text>
+<text x="145.0" y="355.0" font-size="16" text-anchor="middle" >shadow replay</text>
+<rect x="50" y="440" width="190" height="100" rx="3" fill="#fff" stroke="#111" stroke-width="1.3"/>
+<text x="145.0" y="472.0" font-size="20" text-anchor="middle" font-weight="700">Live robots</text>
+<text x="145.0" y="495.0" font-size="16" text-anchor="middle" >HTTP event intake</text>
+<text x="145.0" y="515.0" font-size="16" text-anchor="middle" >no command adapter</text>
+<rect x="290" y="60" width="1040" height="560" fill="none" stroke="#777" stroke-width="1" stroke-dasharray="2 4"/>
+<text x="300" y="82" font-size="17" text-anchor="start" font-style="italic">(b) Supervisor</text>
+<rect x="310" y="250" width="150" height="100" rx="3" fill="#fff" stroke="#111" stroke-width="1.3"/>
+<text x="385.0" y="292.0" font-size="20" text-anchor="middle" font-weight="700">Log agent</text>
+<text x="385.0" y="315.0" font-size="16" text-anchor="middle" >read events</text>
+<rect x="490" y="250" width="150" height="100" rx="3" fill="#fff" stroke="#111" stroke-width="1.3"/>
+<text x="565.0" y="282.0" font-size="20" text-anchor="middle" font-weight="700">Alarm agent</text>
+<text x="565.0" y="305.0" font-size="16" text-anchor="middle" >deduplicate,</text>
+<text x="565.0" y="325.0" font-size="16" text-anchor="middle" >group</text>
+<rect x="670" y="250" width="160" height="100" rx="3" fill="#e6e6e6" stroke="#111" stroke-width="1.3"/>
+<text x="750.0" y="282.0" font-size="20" text-anchor="middle" font-weight="700">Safety rules</text>
+<text x="750.0" y="305.0" font-size="16" text-anchor="middle" >contact, fall,</text>
+<text x="750.0" y="325.0" font-size="16" text-anchor="middle" >battery heat</text>
+<rect x="860" y="250" width="180" height="100" rx="3" fill="#fff" stroke="#111" stroke-width="1.3"/>
+<text x="950.0" y="282.0" font-size="20" text-anchor="middle" font-weight="700">Diagnosis agent</text>
+<text x="950.0" y="305.0" font-size="16" text-anchor="middle" >cause, evidence,</text>
+<text x="950.0" y="325.0" font-size="16" text-anchor="middle" >confidence</text>
+<rect x="1070" y="250" width="110" height="100" rx="3" fill="#e6e6e6" stroke="#111" stroke-width="1.3"/>
+<text x="1125.0" y="292.0" font-size="20" text-anchor="middle" font-weight="700">Action</text>
+<text x="1125.0" y="315.0" font-size="16" text-anchor="middle" >gate</text>
+<rect x="1200" y="250" width="115" height="100" rx="3" fill="#fff" stroke="#111" stroke-width="1.3"/>
+<text x="1257.5" y="282.0" font-size="20" text-anchor="middle" font-weight="700">Recovery</text>
+<text x="1257.5" y="305.0" font-size="16" text-anchor="middle" >agent: act,</text>
+<text x="1257.5" y="325.0" font-size="16" text-anchor="middle" >verify</text>
+<path d="M460 300 L490 300" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M490 300L480.0 304.5L480.0 295.5Z"/>
+<path d="M640 300 L670 300" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M670 300L660.0 304.5L660.0 295.5Z"/>
+<path d="M830 300 L860 300" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M860 300L850.0 304.5L850.0 295.5Z"/>
+<path d="M1040 300 L1070 300" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M1070 300L1060.0 304.5L1060.0 295.5Z"/>
+<path d="M1180 300 L1200 300" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M1200 300L1190.0 304.5L1190.0 295.5Z"/>
+<path d="M240 170 L275 170 L275 300 L310 300" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M310 300L300.0 304.5L300.0 295.5Z"/>
+<path d="M240 330 L275 330 L275 300 L310 300" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M310 300L300.0 304.5L300.0 295.5Z"/>
+<path d="M240 490 L275 490 L275 300 L310 300" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M310 300L300.0 304.5L300.0 295.5Z"/>
+<rect x="820" y="110" width="125" height="70" rx="3" fill="#fff" stroke="#111" stroke-width="1.3"/>
+<text x="882.5" y="137.0" font-size="18" text-anchor="middle" font-weight="700">Fixed rules</text>
+<text x="882.5" y="160.0" font-size="16" text-anchor="middle" >clear cases</text>
+<rect x="965" y="110" width="125" height="70" rx="3" fill="#fff" stroke="#111" stroke-width="1.3" stroke-dasharray="6 4"/>
+<text x="1027.5" y="137.0" font-size="18" text-anchor="middle" font-weight="700">Local LLM</text>
+<text x="1027.5" y="160.0" font-size="16" text-anchor="middle" >unclear cases</text>
+<path d="M910 250 L910 215 L882 215 L882 180" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M882 180L877.5 190.0L886.5 190.0Z"/>
+<path d="M990 250 L990 215 L1027 215 L1027 180" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M1027 180L1022.5 190.0L1031.5 190.0Z"/>
+<rect x="670" y="430" width="510" height="80" rx="3" fill="#fff" stroke="#111" stroke-width="1.3"/>
+<text x="925.0" y="462.0" font-size="20" text-anchor="middle" font-weight="700">Escalation agent</text>
+<text x="925.0" y="485.0" font-size="16" text-anchor="middle" >needs hands · low confidence · two failed attempts · approval</text>
+<path d="M750 350 L750 430" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M750 430L754.5 420.0L745.5 420.0Z"/>
+<path d="M1125 350 L1125 430" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M1125 430L1129.5 420.0L1120.5 420.0Z"/>
+<path d="M1258 350 L1258 470 L1180 470" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M1180 470L1190.0 465.5L1190.0 474.5Z"/>
+<text x="742" y="395" font-size="15" text-anchor="end" font-style="italic">safety case</text>
+<text x="1117" y="395" font-size="15" text-anchor="end" font-style="italic">refused / approval</text>
+<text x="1266" y="395" font-size="15" text-anchor="start" font-style="italic">failed</text>
+<rect x="310" y="540" width="1005" height="60" rx="3" fill="#fff" stroke="#111" stroke-width="1.3"/>
+<text x="812.5" y="572.0" font-size="18" text-anchor="middle" font-weight="700">Incident records and audit trail (SQLite)</text>
+<path d="M565 350 L565 540" fill="none" stroke="#111" stroke-width="1.3" stroke-dasharray="6 4"/>
+<path d="M565 540L569.5 530.0L560.5 530.0Z"/>
+<path d="M925 510 L925 540" fill="none" stroke="#111" stroke-width="1.3" stroke-dasharray="6 4"/>
+<path d="M925 540L929.5 530.0L920.5 530.0Z"/>
+<path d="M1258 250 L1258 40 L145 40 L145 120" fill="none" stroke="#111" stroke-width="1.3" stroke-dasharray="6 4"/>
+<path d="M145 120L149.5 110.0L140.5 110.0Z"/>
+<text x="560" y="32" font-size="15" text-anchor="middle" font-style="italic">commands (simulation only)</text>
+<rect x="1360" y="60" width="210" height="560" fill="none" stroke="#777" stroke-width="1" stroke-dasharray="2 4"/>
+<text x="1370" y="82" font-size="17" text-anchor="start" font-style="italic">(c) Operator</text>
+<rect x="1380" y="120" width="170" height="110" rx="3" fill="#fff" stroke="#111" stroke-width="1.3"/>
+<text x="1465.0" y="157.0" font-size="20" text-anchor="middle" font-weight="700">Dashboard</text>
+<text x="1465.0" y="180.0" font-size="16" text-anchor="middle" >fleet view, chat,</text>
+<text x="1465.0" y="200.0" font-size="16" text-anchor="middle" >statistics</text>
+<rect x="1380" y="420" width="170" height="100" rx="3" fill="#e6e6e6" stroke="#111" stroke-width="1.3"/>
+<text x="1465.0" y="462.0" font-size="20" text-anchor="middle" font-weight="700">Operator</text>
+<text x="1465.0" y="485.0" font-size="16" text-anchor="middle" >one person</text>
+<rect x="1380" y="540" width="170" height="62" rx="3" fill="#fff" stroke="#111" stroke-width="1.3"/>
+<text x="1465.0" y="573.0" font-size="18" text-anchor="middle" font-weight="700">Morning report</text>
+<path d="M1180 450 L1380 450" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M1380 450L1370.0 454.5L1370.0 445.5Z"/>
+<path d="M1380 495 L1180 495" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M1180 495L1190.0 490.5L1190.0 499.5Z"/>
+<text x="1345" y="440" font-size="15" text-anchor="middle" font-style="italic">call</text>
+<text x="1345" y="515" font-size="15" text-anchor="middle" font-style="italic">decision</text>
+<path d="M1315 570 L1380 570" fill="none" stroke="#111" stroke-width="1.3"/>
+<path d="M1380 570L1370.0 574.5L1370.0 565.5Z"/>
+<path d="M1465 230 L1465 420" fill="none" stroke="#111" stroke-width="1.3" stroke-dasharray="6 4"/>
+<path d="M1465 420L1469.5 410.0L1460.5 410.0Z"/>
+<rect x="470" y="650" width="34" height="20" fill="#fff" stroke="#111"/>
+<text x="514" y="666" font-size="17" text-anchor="start" >processing step</text>
+<rect x="730" y="650" width="34" height="20" fill="#e6e6e6" stroke="#111"/>
+<text x="774" y="666" font-size="17" text-anchor="start" >guardrail or human</text>
+<rect x="990" y="650" width="34" height="20" fill="#fff" stroke="#111" stroke-dasharray="6 4"/>
+<text x="1034" y="666" font-size="17" text-anchor="start" >language model</text>
+<text x="60" y="730" font-size="21"><tspan font-weight="700">Figure 1.</tspan> Sentinel.ai architecture. Robot events (a) pass through the supervisor (b), where safety rules bypass the language model</text>
+<text x="60" y="760" font-size="21" text-anchor="start" >and an action gate restricts every command. Only cases that need a person reach the operator (c). A local LLM (qwen3:4b) is consulted for unclear cases;</text>
+<text x="60" y="790" font-size="21" text-anchor="start" >fixed rules handle clear cases and take over if the model fails. The evaluation uses a simulated fleet with fault rates measured from real robot logs.</text>
+</svg>

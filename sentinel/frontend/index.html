@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sentinel.ai</title><link rel="stylesheet" href="/static/styles.css"></head>
+<body>
+<header>
+ <div class="brand">Sentinel<span>.ai</span></div>
+ <nav id="nav"><button data-p="panorama">Panorama</button><button data-p="fleet">Fleet<i id="badge" hidden></i></button><button data-p="chat">Chat</button><button data-p="stats">Statistics</button><button data-p="report">Morning report</button></nav>
+ <div id="clock">--:--</div>
+</header>
+<div class="bar">
+ <button id="play" class="primary">Start</button><button id="again">Start over</button>
+ <label>Speed <select id="speed"><option value="1">Real time</option><option value="30">30 times</option><option value="120">120 times</option><option value="300">300 times</option></select></label>
+ <label>Robots <select id="mode"><option value="sim">Simulated (SimPy)</option><option value="replay:2025-09-10">Real logs, 10 Sep 2025</option><option value="replay:2025-11-20">Real logs, 20 Nov 2025</option><option value="replay:2025-09-04">Real logs, 4 Sep 2025</option><option value="live">Live robots</option></select></label>
+ <label>Diagnosis <select id="engine"><option value="smart">Rules + local AI</option><option value="local">Local AI for every case</option><option value="rules">Fixed rules only</option><option value="claude">Claude</option></select></label>
+ <span id="sub"></span><span id="ai" aria-live="polite"></span>
+</div>
+<main>
+ <div class="page" id="panorama">
+  <section class="panel graph"><div class="head"><h2>Agent collaboration</h2><span>Click a part to filter the jobs</span></div><svg id="graph" viewBox="0 0 900 640" role="img" aria-label="The supervisor and its parts"></svg></section>
+  <aside class="panel"><div class="head"><h2 id="jobsT">Recent jobs</h2><button id="all" hidden>Show all</button></div><div id="jobs" class="scroll"></div></aside>
+ </div>
+ <div class="page" id="fleet">
+  <section class="panel"><div class="head"><h2>Robot floor</h2><span id="legend"></span></div><canvas id="map" width="1800" height="1080" role="img" aria-label="Robots and their state"></canvas>
+   <div class="chips" id="view"><button data-v="focus" class="primary">Go to problem</button><button data-v="left" aria-label="Turn left">&#8630;</button><button data-v="right" aria-label="Turn right">&#8631;</button><button data-v="in" aria-label="Zoom in">+</button><button data-v="out" aria-label="Zoom out">&minus;</button><button data-v="top">Top view</button><button data-v="reset">Reset view</button><span class="dim">Drag to rotate. Click a robot with a job to open it.</span></div>
+   <div id="causes"><h3>Cause a problem</h3><p class="dim">The supervisor is not told the cause. It has to find it from the alerts.</p><div class="chips" id="faults"></div></div></section>
+  <aside class="panel"><div class="head"><h2>Operator calls</h2></div><div id="calls" class="scroll" aria-live="polite"></div>
+   <div id="simopts"><label><input type="checkbox" id="auto"> Answer calls for me</label><label><input type="checkbox" id="background"> Random faults <span class="dim">(restarts the night)</span></label></div>
+   <label class="range">Call me when the diagnosis is less sure than <b id="askv"></b><input type="range" id="ask" min="0" max="100" step="5"></label></aside>
+ </div>
+ <div class="page" id="chat"><section class="panel chat"><div class="head"><h2>Ask Sentinel</h2><span>Reads the records. Cannot command robots</span></div>
+   <div id="msgs" class="scroll" aria-live="polite"></div><div class="chips" id="asks"><button>Fleet status</button><button>Which calls are waiting?</button><button>What should I check first this morning?</button></div>
+   <form id="ask-form"><input id="q" maxlength="300" placeholder="Ask about the fleet, or name a robot such as R-173" autocomplete="off" aria-label="Question"><button class="primary">Send</button></form></section></div>
+ <div class="page" id="stats"><div class="tiles" id="tiles"></div><div class="grid" id="charts"></div></div>
+ <div class="page" id="report"><section class="panel doc" id="rep"></section></div>
+</main>
+<dialog id="dlg"><div class="head"><h2 id="jt"></h2><button id="close">Close</button></div><div id="job"></div></dialog>
+<script src="/static/app.js"></script>
+</body></html>

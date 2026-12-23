@@ -1,0 +1,9 @@
+simpy
+anthropic
+fastapi
+uvicorn
+pydantic
+pandas
+pyarrow
+pytest
+httpx

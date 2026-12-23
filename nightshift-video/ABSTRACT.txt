@@ -1,0 +1,9 @@
+Sentinel.ai is an AI supervision platform that enables a single operator to manage 240 autonomous robots.
+
+Robot fleets generate a high volume of alerts, from blocked doors to sensor failures. Many do not require human intervention, yet each competes for the operator's attention, increasing the risk of missing a critical event.
+
+Sentinel.ai analyses robot logs, consolidates related alerts into single incidents, and uses a large language model to identify the probable cause. An AI agent then resolves the issue, defers it to a one-page morning report, or escalates it to the operator. Fixed safety rules ensure that critical risks are always escalated.
+
+Performance will be measured by false alarms per robot and missed critical events. Our target customers are cleaning and facility management companies.
+
+In conclusion, Sentinel.ai shifts fleet supervision from constant monitoring to focused decision-making, allowing companies to scale robot operations while keeping humans in control.

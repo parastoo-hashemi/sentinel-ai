@@ -1,0 +1,14 @@
+.DS_Store
+.venv/
+node_modules/
+__pycache__/
+.pytest_cache/
+*.db
+
+# temporary copies left by macOS video export
+*.sb-*
+
+# video drafts and a duplicate of the final film
+/*.mp4
+nightshift-video/NightShift_30s.mp4
+nightshift-video/OneCall_28s.mp4

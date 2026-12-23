@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sentinel.ai simulator</title>
+<style>
+:root{color-scheme:light;--ink:#12253f;--soft:#52637a;--line:#cfd8e4;--band:#f2f6fb;--blue:#1f5fae;--red:#b3202c;--green:#1c7a49;--amber:#b86e00;--teal:#1b8f96}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.45 "Helvetica Neue",Helvetica,Arial,sans-serif;color:var(--ink);background:#fff}
+h1{font-size:22px;margin:0;letter-spacing:-.01em}h2{font-size:16px;margin:0 0 10px}p{margin:0}
+button,select,input{font:inherit;color:inherit}
+button{background:#fff;border:1px solid #a9b6c6;border-radius:6px;padding:6px 12px;cursor:pointer}
+button:hover{background:var(--band)}button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #8bb4e6;outline-offset:1px}
+button.main{background:var(--ink);border-color:var(--ink);color:#fff}button.main:hover{background:#21406b}
+button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+header{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;padding:14px 24px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff;z-index:2}
+header small{display:block;color:var(--soft)}
+#clock{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;min-width:112px}
+.group{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.push{margin-left:auto}
+main{padding:20px 24px 40px;max-width:1560px;margin:auto}
+.stats{display:grid;grid-template-columns:repeat(6,1fr);border:1px solid var(--line);border-radius:8px;margin-bottom:20px}
+.stats div{padding:10px 16px;border-left:1px solid var(--line)}.stats div:first-child{border-left:0}
+.stats b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.stats span{color:var(--soft);font-size:14px}
+.cols{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(300px,1fr);gap:24px;align-items:start}
+.low{display:grid;grid-template-columns:1.15fr 1fr;gap:24px;margin-top:28px;align-items:start}
+.cols>*,.low>*{min-width:0}
+canvas{width:100%;display:block;border-radius:8px;background:var(--band);cursor:pointer}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 18px;font-size:14px}.legend i,.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
+.inject{display:flex;flex-wrap:wrap;gap:6px}#cam{margin-bottom:8px;cursor:default}.camline{display:flex;justify-content:space-between;gap:10px;margin-bottom:20px;font-size:14px}.sets{display:grid;grid-template-columns:repeat(2,1fr);gap:4px 24px}
+.hint{color:var(--soft);font-size:14px}
+.flow{overflow-x:auto}.flow svg{width:100%;min-width:560px;display:block}
+.flow text{font-family:inherit;fill:var(--ink);text-anchor:middle}
+.box rect{fill:#fff;stroke:#a5b3c4;stroke-width:1.5;transition:fill .5s}.box.red rect{stroke:var(--red)}.box.green rect{stroke:var(--green)}.box.blue rect{stroke:var(--blue)}
+.box.on rect{fill:#cfe0f5;transition:none}.box.red.on rect{fill:#f8cdd1}.box.green.on rect{fill:#c3e6d2}
+.box.off rect{fill:#e6e9ee;stroke-dasharray:5 4}
+.call{border:1px solid var(--line);border-top:4px solid var(--red);border-radius:8px;padding:12px 14px;margin-bottom:12px}
+.call.sign{border-top-color:var(--green)}.call h3{margin:0 0 2px;font-size:17px}.call dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:8px 0 12px;font-size:14px}.call dt{color:var(--soft)}.call dd{margin:0}
+.empty{border:1px dashed #a9b6c6;border-radius:8px;padding:18px;color:var(--soft)}
+.field{display:block;margin:0 0 12px}.field input[type=range]{width:100%}
+ol{list-style:none;margin:0;padding:0}#trace li{display:grid;grid-template-columns:74px 130px 1fr;gap:10px;padding:7px 0;border-top:1px solid var(--line)}
+#trace time,#list time{font-variant-numeric:tabular-nums;color:var(--soft)}#trace b{font-weight:600}
+#trace .r b{color:var(--red)}#trace .g b{color:var(--green)}#trace .b b{color:var(--blue)}
+#list{max-height:430px;overflow:auto}#list button{display:grid;grid-template-columns:64px 72px 1fr auto;gap:10px;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;padding:8px 6px}
+#list button[aria-pressed=true]{background:#dfeaf7;color:var(--ink)}
+#src{max-width:75ch;margin-bottom:12px}.rates{margin-top:32px}table{border-collapse:collapse;width:100%;max-width:900px}th,td{text-align:left;padding:7px 14px 7px 0;border-top:1px solid var(--line)}th{border-top:0;font-size:14px;color:var(--soft);font-weight:600}.n{text-align:right;font-variant-numeric:tabular-nums}
+dialog{border:1px solid var(--line);border-radius:10px;padding:26px 30px;width:min(680px,94vw);color:var(--ink);max-height:90vh}dialog::backdrop{background:#12253f88}
+dialog h2{font-size:22px}dialog h3{font-size:16px;margin:18px 0 4px}dialog ul{margin:0;padding-left:20px}dialog p+p{margin-top:6px}
+@media(max-width:860px){header{position:static;padding:12px 16px}main{padding:16px}.cols,.low,.sets{grid-template-columns:minmax(0,1fr)}.stats{grid-template-columns:1fr 1fr}.stats div{border-left:0;border-top:1px solid var(--line)}.push{margin-left:0}#trace li{grid-template-columns:70px 1fr}#trace li span{grid-column:1/-1}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Sentinel.ai simulator</h1><small>Simulated night shift, 240 robots. Fault rates from real robot logs.</small></div>
+  <div id="clock">22:00:00</div>
+  <div class="group"><button id="play" class="main">Start shift</button><button id="reset">New shift</button></div>
+  <div class="group" id="speeds" role="group" aria-label="Speed"><button data-speed="8">Slow</button><button data-speed="30" aria-pressed="true">Normal</button><button data-speed="300">Fast</button></div>
+  <button id="report" class="push">Morning report</button>
+</header>
+<main>
+  <section class="stats" id="stats" aria-label="Shift totals"></section>
+  <div class="cols">
+    <section>
+      <canvas id="map" width="1800" height="1080" role="img" aria-label="Building floor with 240 moving robots in six zones"></canvas>
+      <div class="legend" id="legend"></div>
+      <h2>Cause a problem</h2>
+      <div class="inject" id="inject"></div>
+    </section>
+    <section>
+      <h2 id="camT">Robot camera</h2>
+      <canvas id="cam" width="800" height="480" role="img" aria-label="Close view of one robot"></canvas>
+      <div class="camline" id="camL"></div>
+      <h2>Operator calls</h2>
+      <div id="calls" aria-live="polite"></div>
+    </section>
+  </div>
+  <div class="low">
+    <section>
+      <h2>How an alert is handled</h2>
+      <div class="flow" id="flow"></div>
+      <div class="legend" style="margin-top:10px"><span><i style="background:var(--blue)"></i>Data and insight</span><span><i style="background:var(--red)"></i>Safety path, bypasses AI</span><span><i style="background:var(--green)"></i>Controlled command path</span></div>
+      <h2>When does a robot ask for help?</h2>
+      <div class="sets">
+        <label class="field">Ask a person when AI confidence is below <b id="askv">60%</b><input type="range" id="ask" min="0" max="100" step="5" value="60"></label>
+        <label class="field">AI accuracy: <b id="accv">90%</b><input type="range" id="acc" min="30" max="100" step="5" value="90"></label>
+        <label class="field"><input type="checkbox" id="me"> I am the operator <span class="hint">(pauses at each call)</span></label>
+        <label class="field"><input type="checkbox" id="ai" checked> AI agents online</label>
+      </div>
+    </section>
+    <section><h2 id="traceT">Case history</h2><ol id="trace"></ol><h2 style="margin-top:26px">Recent incidents</h2><div id="list"></div></section>
+  </div>
+  <section class="rates"><h2>Where the fault rates come from</h2><p id="src"></p><div class="flow"><table id="rates"></table></div></section>
+</main>
+<dialog id="dlg"><div id="rep"></div><form method="dialog" style="margin-top:22px"><button class="main">Close report</button></form></dialog>
+<script src="rates.js"></script>
+<script src="engine.js"></script>
+<script>
+const {createSim,clock,KINDS,ACTIONS,RATES}=Sentinel,$=id=>document.getElementById(id);
+const COLOR={working:'#1b8f96',agents:'#e08a00',person:'#c81e2d'},LABEL={working:'Working',agents:'Handled by agents',person:'Waiting for a person'};
+let watch=173,sim,playing=false,speed=30,carry=0,last=0,selected=null,follow=true,called=0;
+
+/* ---- process diagram, same layout as the architecture figure ---- */
+const BOX={ // x,y,w,title,subtitle,lane,unit
+  console:[10,10,150,'Incident console','Calls the operator','red'],monitor:[170,10,150,'Fleet monitor','Live status',''],handover:[330,10,150,'Shift handover','Morning report',''],approval:[490,10,150,'Operator approval','For larger fixes','green'],
+  policy:[10,130,150,'Safety policy','Always escalates','red'],coordinator:[170,130,310,'Agent coordinator','Finds the cause, proposes a fix or escalates','blue'],gateway:[490,130,150,'Action gateway','Approved actions only','green'],
+  safety:[10,250,150,'Safety detection','Fixed rules','red'],dedup:[170,250,150,'Deduplication','Drops repeats',''],correlate:[330,250,150,'Correlation','Groups related alerts',''],validation:[490,250,150,'Action validation','Is it safe to send?','green'],
+  connectors:[10,370,150,'Connectors','Vendor codes in',''],stream:[170,370,310,'Event stream','One common format',''],adapter:[490,370,150,'Command adapter','Sends to the robot','green'],
+  robots:[10,490,630,'Robot fleet','240 robots send alerts and receive commands','']};
+const ARROW=[['b','M85 490V456'],['b','M160 408H168'],['r','M200 370V351H85V336'],['b','M245 370V336'],['b','M320 288H328'],['b','M405 250V216'],['r','M85 250V216'],['r','M85 130V96'],['b','M200 130V113H130V96'],['b','M245 130V96'],['b','M405 130V96'],['g','M480 168H488'],['g','M565 96V130'],['g','M565 206V248'],['g','M565 326V368'],['g','M565 446V488']];
+const col={b:'#1f5fae',r:'#b3202c',g:'#1c7a49'};
+$('flow').innerHTML=`<svg viewBox="0 0 650 568" role="img" aria-label="Flow from robot alerts through safety rules or AI agents to the operator, and commands back to robots"><defs>${Object.keys(col).map(k=>`<marker id="m${k}" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L8 4L0 8z" fill="${col[k]}"/></marker>`).join('')}</defs>`+
+ ARROW.map(([c,d])=>`<path d="${d}" fill="none" stroke="${col[c]}" stroke-width="2" marker-end="url(#m${c})"/>`).join('')+
+ Object.entries(BOX).map(([k,[x,y,w,t,s,c]])=>`<g class="box ${c}" id="b-${k}"><rect x="${x}" y="${y}" width="${w}" height="${k==='robots'?66:76}" rx="6"/><text x="${x+w/2}" y="${y+23}" font-size="15" font-weight="600">${t}</text><text x="${x+w/2}" y="${y+41}" font-size="12.5">${s}</text><text x="${x+w/2}" y="${y+(k==='robots'?58:63)}" font-size="14" font-weight="600" id="n-${k}"></text></g>`).join('')+'</svg>';
+const pulse={};
+
+const INJECT=[['door','Blocked door'],['spill','Spill on the floor'],['lost','Lost position'],['brush','Brush fault'],['tank','Waste tank full'],['battery','Battery low'],['drive','Drive fault, R-173'],['contact','Contact with a person'],['overheat','Battery overheating'],['blip','Brief sensor glitch']];
+$('inject').innerHTML=INJECT.map(([k,n])=>`<button data-k="${k}">${n}</button>`).join('');
+
+/* Only touch the page when content really changed, so buttons stay clickable. */
+const cache={};function put(id,html){if(cache[id]!==html){cache[id]=html;$(id).innerHTML=html}}
+const who=i=>i.robots.length===1?i.robots[0].name:`${i.robots.length} robots`;
+const STATUS={grouping:'Grouping alerts',diagnosing:'Finding cause',acting:'Agents fixing',signoff:'Needs approval',human:'Operator called',technician:'Technician on the way',deferred:'In morning report'};
+const SNAME={stream:'Event stream',safety:'Safety detection',correlate:'Correlation',policy:'Safety policy',coordinator:'Agents',gateway:'Action gateway',validation:'Validation',adapter:'Command',console:'Operator',handover:'Handover',approval:'Approval'};
+const SCOL={safety:'r',policy:'r',console:'r',gateway:'g',validation:'g',adapter:'g',approval:'g',coordinator:'b'};
+
+function start(){
+  sim=createSim({seed:Math.floor(Math.random()*1e9)+1,accuracy:$('acc').value/100,askBelow:$('ask').value/100,autoOperator:!$('me').checked});
+  sim.aiOnline=$('ai').checked;playing=false;selected=null;watch=173;follow=true;called=0;carry=0;for(const k in pulse)delete pulse[k];draw();
+}
+function setPlay(v){playing=v&&!sim.done;draw()}
+const waiting=()=>sim.incidents.filter(i=>i.status==='human'||i.status==='signoff').sort((a,b)=>b.safety-a.safety||a.calledAt-b.calledAt);
+
+function draw(){
+  const s=sim.stats,f=sim.fleet(),now=performance.now();
+  $('clock').textContent=clock(sim.t);$('play').textContent=sim.done?'Shift ended':playing?'Pause':sim.t?'Continue':'Start shift';$('play').disabled=sim.done;
+  put('stats',[['Alerts from robots',s.alerts],['Operator calls',s.calls],['Fixed by agents',s.resolved],['False alarms',s.falseAlarms],['Critical events',s.critical],['Missed critical',s.missed]].map(([n,v])=>`<div><b>${v.toLocaleString('en')}</b><span>${n}</span></div>`).join(''));
+  put('legend',Object.keys(LABEL).map(k=>`<span><i style="background:${COLOR[k]}"></i>${LABEL[k]}: <b>${f[k]}</b></span>`).join(''));
+  for(const k in BOX){
+    const st=sim.stage[k];if(k==='robots'){$('n-robots').textContent='';continue}
+    if(k==='monitor'){$('n-monitor').textContent=f.working+' working';continue}
+    $('n-'+k).textContent=st.count.toLocaleString('en');
+    if((pulse[k]?.c||0)!==st.count)pulse[k]={c:st.count,at:now};
+    $('b-'+k).classList.toggle('on',!!pulse[k]&&st.count>0&&now-pulse[k].at<450);
+  }
+  $('b-coordinator').classList.toggle('off',!sim.aiOnline);
+  put('calls',waiting().map(i=>{const sign=i.status==='signoff';return `<div class="call ${sign?'sign':''}"><h3>${who(i)}, zone ${i.zone+1}</h3><p>${i.diagnosis||'Cause unknown'}</p><dl><dt>Why you</dt><dd>${i.reason}</dd><dt>Evidence</dt><dd>${[...i.codes].join(', ')}${i.confidence?`, ${Math.round(i.confidence*100)}% confidence`:''}</dd><dt>Called</dt><dd>${clock(i.calledAt)}</dd>${sign?`<dt>Proposed</dt><dd>${ACTIONS[i.action]}</dd>`:''}</dl><div class="group">${sign?`<button class="main" data-d="approve" data-i="${i.id}">Approve</button><button data-d="reject" data-i="${i.id}">Reject</button>`:`<button class="main" data-d="technician" data-i="${i.id}">Send technician</button>${i.restarted||i.safety?'':`<button data-d="restart" data-i="${i.id}">Restart remotely</button>`}<button data-d="dismiss" data-i="${i.id}">Dismiss</button>`}</div></div>`}).join('')||`<div class="empty">${sim.t?'No calls waiting. The agents are handling the rest.':'Start the shift. Problems that need a person appear here.'}</div>`);
+  if(!follow&&playing&&waiting().some(i=>i.calledAt===sim.t))follow=true;
+  if(follow&&sim.incidents.length){const c=waiting()[0];const busy=sim.incidents.filter(i=>!['closed','grouping','deferred'].includes(i.status)).pop();selected=(c||busy||sim.incidents[selected-1]||sim.incidents[0]).id}
+  const sel=sim.incidents[selected-1];
+  put('traceT',sel?`Case history: ${who(sel)}, ${sel.alerts} alert${sel.alerts===1?'':'s'}`:'Case history');
+  put('trace',sel?sel.trace.map(x=>`<li class="${SCOL[x.stage]||''}"><time>${clock(x.t)}</time><b>${SNAME[x.stage]}</b><span>${x.text}</span></li>`).join(''):'<li style="display:block" class="hint">Every step of a case is recorded here.</li>');
+  put('list',sim.incidents.filter(i=>i.outcome!=='Cleared by itself'||i.id===selected).slice(-40).reverse().map(i=>`<button data-s="${i.id}" aria-pressed="${i.id===selected}"><time>${clock(i.t).slice(0,5)}</time><span>${who(i)}</span><span>${i.diagnosis||(i.status==='closed'?'Brief alert':'Not diagnosed yet')}</span><span class="hint">${i.status==='closed'?i.outcome:STATUS[i.status]}</span></button>`).join('')||'<p class="hint">No incidents yet.</p>');
+  map(sel);camera(sel);
+}
+/* ---- the robots ---- world units: each zone is 400 x 360, the whole floor 1200 x 720 */
+const cv=$('map'),g=cv.getContext('2d'),cm=$('cam'),c2=cm.getContext('2d'),ZW=400,ZH=360,TAU=Math.PI*2;
+const origin=z=>[(z%3)*ZW,(z/3|0)*ZH],k01=()=>Math.min(1,carry);
+const pos=r=>{const [ox,oy]=origin(r.zone),k=r.px===undefined?1:k01();return[ox+((r.px??r.x)*(1-k)+r.x*k)*ZW,oy+((r.py??r.y)*(1-k)+r.y*k)*ZH]};
+const stopped=r=>r.fault&&KINDS[r.fault.kind].stops&&!(r.mode==='door'&&Math.hypot(r.goal.x-r.x,r.goal.y-r.y)>.001);
+function floor(c){
+  c.fillStyle='#f6f8fb';c.fillRect(0,0,1200,720);
+  for(let z=0;z<6;z++){const [x,y]=origin(z),blocked=sim.faults.some(f=>f.active&&f.kind==='door'&&f.robots[0].zone===z);
+    c.strokeStyle='#dfe7f0';c.lineWidth=13;c.lineCap='round';for(let i=0;i<8;i++){const ly=y+(.16+i*.097)*ZH;c.beginPath();c.moveTo(x+.08*ZW,ly);c.lineTo(x+.85*ZW,ly);c.stroke()}
+    c.lineCap='butt';c.strokeStyle='#3c5069';c.lineWidth=4;c.strokeRect(x+2,y+2,ZW-4,ZH-4);
+    c.fillStyle=blocked?'#c81e2d':'#fff';c.fillRect(x+ZW-5,y+.42*ZH,6,.16*ZH);
+    c.fillStyle='#52637a';c.font='600 14px Helvetica,Arial';c.textAlign='left';c.fillText('Zone '+(z+1),x+14,y+24);c.textAlign='right';c.fillText(blocked?'Door blocked':'Door',x+ZW-12,y+.415*ZH);c.fillText('Docks',x+ZW-12,y+.97*ZH);
+    for(const d of [.78,.85,.92]){c.fillStyle='#c9d6e5';c.fillRect(x+.975*ZW,y+(d-.022)*ZH,7,.044*ZH)}
+    c.textAlign='left'}
+}
+function props(c,r,x,y){ // what is physically wrong, drawn beside the robot
+  const f=r.fault,on=stopped(r),st=r.incident&&r.incident.status;
+  if(on&&f.kind==='spill'){const dx=Math.cos(r.h)*15,dy=Math.sin(r.h)*15;c.fillStyle='#7fb7e8cc';c.beginPath();c.ellipse(x+dx,y+dy,11,8,.4,0,TAU);c.ellipse(x+dx+7,y+dy+6,5,4,0,0,TAU);c.fill()}
+  if(on&&f.kind==='contact')person(c,x+Math.cos(r.h)*14,y+Math.sin(r.h)*14,'#6b4a8f');
+  if(st==='technician')person(c,x-13,y+8,'#1c7a49');
+}
+function person(c,x,y,col){c.fillStyle=col;c.beginPath();c.ellipse(x,y,6.5,3.6,0,0,TAU);c.fill();c.fillStyle='#e9c4a2';c.beginPath();c.arc(x,y,2.8,0,TAU);c.fill()}
+function robot(c,r,detail){
+  const st=sim.stateOf(r),col=COLOR[st],[x,y0]=pos(r),y=y0+(r.dodge||0),spin=sim.t+carry;props(c,r,x,y);
+  let h=r.h;if(r.incident&&r.incident.status==='acting'&&r.incident.action==='retry')h+=Math.sin(spin/5)*1.2; // re-scans its surroundings
+  if(st!=='working'){c.strokeStyle=col;c.globalAlpha=.35;c.lineWidth=2.5;c.beginPath();c.arc(x,y,detail?12:13,0,TAU);c.stroke();c.globalAlpha=1}
+  c.save();c.translate(x,y);c.rotate(h);
+  if(detail&&!stopped(r)){c.strokeStyle='#8fa3b8';c.lineWidth=.7;for(const s of[-4.5,4.5])for(let i=0;i<6;i++){const a=spin*.9+i*TAU/6;c.beginPath();c.moveTo(6,s);c.lineTo(6+Math.cos(a)*3.4,s+Math.sin(a)*3.4);c.stroke()}}
+  c.fillStyle='#26374c';c.fillRect(-5,-7.2,6,14.4);
+  c.fillStyle=detail?'#fff':col;c.strokeStyle='#26374c';c.lineWidth=detail?.7:1;c.beginPath();c.roundRect(-7,-6,14,12,[3,5,5,3]);c.fill();c.stroke();
+  c.fillStyle=detail?col:'#fff';c.fillRect(4,-4,2,8);
+  if(detail){c.fillStyle='#26374c';c.beginPath();c.arc(-1,0,2.5,0,TAU);c.fill();c.fillStyle=col;c.beginPath();c.arc(-1+Math.cos(spin)*1.4,Math.sin(spin)*1.4,.7,0,TAU);c.fill()}
+  c.restore();
+  if(detail&&r.fault&&r.fault.kind==='overheat'){c.strokeStyle='#e0702b';c.lineWidth=.8;for(let i=-1;i<2;i++){c.beginPath();c.moveTo(x-3+i*3,y-9);c.quadraticCurveTo(x-1+i*3,y-12,x-3+i*3,y-15);c.stroke()}}
+}
+function dodge(){ // a moving robot steers around one that has stopped in its lane
+  const still=sim.robots.filter(r=>stopped(r)&&r.mode!=='door');
+  for(const r of sim.robots){r.dodge=0;if(stopped(r))continue;for(const o of still)if(o.zone===r.zone&&Math.abs(o.y-r.y)<.03){const d=Math.abs(o.x-r.x)*ZW;if(d<46)r.dodge=Math.max(r.dodge,17*(1+Math.cos(Math.PI*d/46))/2)}}
+}
+const ORDER={working:0,agents:1,person:2};
+function map(sel){
+  dodge();g.setTransform(1.5,0,0,1.5,0,0);floor(g);
+  const all=[...sim.robots].sort((a,b)=>ORDER[sim.stateOf(a)]-ORDER[sim.stateOf(b)]);for(const r of all)robot(g,r,false);
+  for(const r of all){const w=r.id===watch;if(!w&&sim.stateOf(r)!=='person')continue;const [x,y]=pos(r);
+    if(w){g.strokeStyle='#12253f';g.lineWidth=2;g.strokeRect(x-18,y-18,36,36)}
+    g.font='700 13px Helvetica,Arial';const tw=g.measureText(r.name).width+8,ty=y-(y%ZH<50?-21:37),tx=Math.min(1198-tw,Math.max(2,x-tw/2));g.fillStyle=w?'#12253f':COLOR.person;g.fillRect(tx,ty,tw,17);g.fillStyle='#fff';g.fillText(r.name,tx+4,ty+13)}
+}
+const DOING={stops:{door:'Waiting at a blocked door',spill:'Stopped before a spill',lost:'Stopped, position lost',sensor:'Stopped, sensor failed',blip:'Stopped, checking a sensor',battery:'Stopped, battery low',drive:'Stopped, wheels do not turn',tank:'Stopped, waste tank full',contact:'Emergency stop, touched a person'}};
+function camera(sel){
+  if(follow&&sel&&sel.status!=='closed')watch=sel.robots[0].id;
+  const r=sim.robots[watch-1],[x,y]=pos(r),s=5.2,vw=800/s,vh=480/s,cx=Math.min(1200-vw/2,Math.max(vw/2,x)),cy=Math.min(720-vh/2,Math.max(vh/2,y));
+  c2.setTransform(s,0,0,s,(vw/2-cx)*s,(vh/2-cy)*s);floor(c2);
+  for(const o of sim.robots){const p=pos(o);if(Math.abs(p[0]-cx)<vw/2+20&&Math.abs(p[1]-cy)<vh/2+20)robot(c2,o,true)}
+  const halt=r.incident&&['human','technician'].includes(r.incident.status);
+  const doing=stopped(r)?DOING.stops[r.fault.kind]:r.incident&&r.incident.status==='technician'?'Technician working on it':halt?'Stopped, waiting for a person':r.mode==='door'?'Driving to the door':r.mode==='dock'?(Math.hypot(r.goal.x-r.x,r.goal.y-r.y)>.001?'Driving to the dock':'Charging'):r.mode==='back'?'Returning to its route':'Cleaning';
+  put('camT','Robot camera: '+r.name);put('camL',`<b style="color:${COLOR[sim.stateOf(r)]}">${doing}</b><span>Battery ${r.battery}%</span>`);
+}
+function report(){
+  const s=sim.stats,open=sim.incidents.filter(i=>!['closed','deferred'].includes(i.status)),def=sim.incidents.filter(i=>i.status==='deferred');
+  const li=(a,e)=>a.length?`<ul>${a.map(i=>`<li>${who(i)}, zone ${i.zone+1}: ${i.diagnosis||'cause not known yet'}${i.status==='deferred'?'':' ('+STATUS[i.status].toLowerCase()+')'}</li>`).join('')}</ul>`:`<p>${e}</p>`;
+  $('rep').innerHTML=`<h2>${sim.done?'Morning report':'Report so far, '+clock(sim.t).slice(0,5)}</h2><p>${s.alerts.toLocaleString('en')} alerts became ${sim.incidents.length} incidents and ${s.calls} operator calls.</p><p>Agents fixed ${s.resolved} incidents. ${s.selfCleared} brief alerts cleared by themselves.</p>
+  <h3>To do this morning</h3>${li(def,'Nothing deferred.')}<h3>Still open</h3>${li(open,'Nothing open.')}
+  <h3>How well it worked</h3><ul><li>False alarms per robot: ${(s.falseAlarms/240).toFixed(3)} (${s.falseAlarms} in total)</li><li>Missed critical events: ${s.missed} of ${s.critical}</li></ul><p class="hint" style="margin-top:14px">Simulated results. Most fault rates come from real robot logs; AI accuracy and repair success are assumptions.</p>`;
+  $('dlg').showModal();
+}
+function frame(now){
+  const dt=Math.min(.1,(now-last)/1000);last=now;
+  if(playing){carry+=dt*speed;
+    while(carry>=1&&playing){carry--;sim.step();
+      if(sim.stats.calls>called){called=sim.stats.calls;if($('me').checked)playing=false}
+      if(sim.done){playing=false;draw();report()}}
+    draw();
+  }else if(Object.values(pulse).some(p=>now-p.at<700))draw();
+  requestAnimationFrame(frame);
+}
+$('play').onclick=()=>setPlay(!playing);$('reset').onclick=start;$('report').onclick=()=>{setPlay(false);report()};
+$('speeds').onclick=e=>{const b=e.target.closest('button');if(!b)return;speed=+b.dataset.speed;for(const x of $('speeds').children)x.setAttribute('aria-pressed',x===b)};
+$('inject').onclick=e=>{const k=e.target.dataset.k;if(!k||sim.done)return;const f=sim.inject(k,k==='drive'?173:0);if(!f)return;sim.step();
+  const i=f.robots[0].incident;if(i){selected=i.id;follow=false}watch=f.robots[0].id;
+  if(sim.stats.calls>called){called=sim.stats.calls;if($('me').checked){setPlay(false);return}}setPlay(true)};
+$('calls').onclick=e=>{const b=e.target.closest('button');if(!b)return;selected=+b.dataset.i;follow=false;watch=sim.incidents[selected-1].robots[0].id;sim.decide(selected,b.dataset.d);if(!waiting().length)setPlay(true);else draw()};
+$('list').onclick=e=>{const b=e.target.closest('button');if(b){selected=+b.dataset.s;follow=false;watch=sim.incidents[selected-1].robots[0].id;draw()}};
+cv.onclick=e=>{const q=cv.getBoundingClientRect(),x=(e.clientX-q.left)*1200/q.width,y=(e.clientY-q.top)*720/q.height;
+  const [d,r]=sim.robots.map(r=>[Math.hypot(pos(r)[0]-x,pos(r)[1]-y),r]).sort((a,b)=>a[0]-b[0])[0];if(d<30){watch=r.id;follow=false;if(r.incident)selected=r.incident.id;draw()}};
+$('me').onchange=e=>{sim.autoOperator=!e.target.checked;if(e.target.checked&&waiting().length)setPlay(false)};
+$('ai').onchange=e=>{sim.aiOnline=e.target.checked;draw()};
+$('ask').oninput=e=>{sim.askBelow=e.target.value/100;$('askv').textContent=e.target.value+'%'};
+$('acc').oninput=e=>{sim.accuracy=e.target.value/100;$('accv').textContent=e.target.value+'%'};
+const M=RATES.meta,num=x=>x<10?x.toFixed(1):Math.round(x);
+$('src').innerHTML=`Measured rates come from ${M.robots} real service robots over ${M.robotDays.toLocaleString('en')} active robot days. Alerts less than ${M.gapMinutes} minutes apart count as one fault. One simulated shift counts as one active day. Source: ${M.source}, doi ${M.doi}.`;
+$('rates').innerHTML='<tr><th>Fault</th><th class="n">Per shift, 240 robots</th><th class="n">Likely range</th><th>Basis</th></tr>'+Object.entries(KINDS).sort((a,b)=>b[1].measured-a[1].measured||b[1].perShift-a[1].perShift).map(([k,v])=>{const r=RATES.kinds[k];return `<tr><td>${v.name}</td><td class="n">${num(v.perShift)}</td><td class="n">${r?num(r.low*240)+' to '+num(r.high*240):''}</td><td>${r?`Measured, ${r.episodes.toLocaleString('en')} faults on ${r.robots} robots`:'Assumed, not in the logs'}</td></tr>`}).join('');
+start();requestAnimationFrame(frame);
+</script>
+</body>
+</html>
