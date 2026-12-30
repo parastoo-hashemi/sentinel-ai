@@ -1,21 +1,28 @@
 """Live operator screen and event intake.  python server.py  then open http://127.0.0.1:8770
 
 Backend only: JSON API plus the files in ../frontend.
-Real robots send events to POST /events (JSON list). Commands for them are shown, not sent, until an adapter exists."""
+An existing fleet manager connects over HTTP:
+  POST /events     alerts, and TaskResumed when a robot works again
+  POST /telemetry  sensor readings, about every 10 s
+  POST /missions   the open missions of each robot; send again whenever they change
+  GET  /commands   commands to carry out. Empty in shadow mode, the default. Start with --commands to release them"""
 import argparse, collections, json, os, pathlib, queue, re, secrets, threading, time, urllib.request, webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 import uvicorn
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from diagnose import Diagnoser, unclear
+from agents import AGENTS
 from events import Event
 from fleet import CAUSES, SHIFT
+from fleet_manager import LiveManager
 from night import Night
 from replay import LOG, day_events
+from report import report
 from supervisor import Supervisor, TEXT
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -28,21 +35,22 @@ AI_WORKER = ThreadPoolExecutor(max_workers=1)     # one AI request at a time; th
 
 class Runner(threading.Thread):
     """Owns the supervisor. Everything that changes it goes through `todo`, so there is only one writer."""
-    def __init__(self, engine):
-        super().__init__(daemon=True)
+    def __init__(self, engine, commands=False):
+        super().__init__(daemon=True); self.commands = commands
         self.todo, self.snapshot, self.engine, self.speed, self.ask = queue.Queue(), b'{}', engine, 30, .6
         self.auto, self.background = False, True
         self.load('sim')
 
     def load(self, mode, day='2025-09-10', seed=None):
         self.mode, self.day, self.playing, self.thinking, self.now = mode, day, mode == 'live', None, 0.0
-        self.diagnoser = Diagnoser(self.engine); self.night = None; self.pending = []
+        self.diagnoser = Diagnoser(self.engine); self.night = self.manager = None; self.pending = []; self.midnight = time.mktime((*time.localtime()[:3], 0, 0, 0, 0, 0, -1))
         kw = dict(ask_below=self.ask, db=DB, thinking=self.on_thinking)
         if mode == 'sim':
             self.night = Night(self.background_diagnose, seed=seed or secrets.randbelow(10**6), auto_operator=self.auto, random_faults=self.background, **kw)
             self.sup, self.end, self.offset = self.night.sup, SHIFT, 22 * 3600
         else:
-            self.sup = Supervisor(self.background_diagnose, lambda robot, action: None, reports_resume=mode == 'live', **kw)
+            self.manager = LiveManager(self.commands) if mode == 'live' else None
+            self.sup = Supervisor(self.background_diagnose, self.manager.send if self.manager else lambda robot, action: None, reports_resume=mode == 'live', manager=self.manager, **kw)
             self.offset, self.end = 0, 86400 if mode == 'replay' else float('inf')
             if mode == 'replay':
                 self.pending = day_events(day)
@@ -50,8 +58,9 @@ class Runner(threading.Thread):
             else: self.now = self.wall()
         self.names = sorted({e.robot for e in self.pending})
 
-    @staticmethod
-    def wall(): t = time.localtime(); return t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec + time.time() % 1
+    def wall(self):
+        """Seconds since the midnight before the start. Keeps counting through the next midnight."""
+        return time.time() - self.midnight
 
     def background_diagnose(self, facts):
         d = self.diagnoser
@@ -95,7 +104,7 @@ class Runner(threading.Thread):
         people = {'person', 'approval', 'technician'}
         def state(r):
             i = s.open.get(r)
-            return 0 if not i or i.status == 'deferred' else 2 if i.status in people else 1
+            return 0 if not i else (3 if i.reason else 0) if i.status == 'deferred' else 2 if i.status in people else 1
         robots = []
         if self.night:
             f = self.night.fleet
@@ -103,15 +112,16 @@ class Runner(threading.Thread):
                 o, d = f.distance(r); robots.append([r.name, state(r.name), int(r.zone[-1]) - 1, round(o, 4), round(d, 1), int(not r.fault or bool(CAUSES[r.fault.cause].get('keeps_working'))), r.battery])
         else: robots = [[n, state(n)] for n in (self.names or sorted({r for i in s.incidents for r in i.robots}))]
         def inc(i):
-            d = i.diagnosis
+            d = i.diagnosis; tele = (i.facts or {}).get('telemetry', {})
             return dict(id=i.id, t=i.t, robots=i.robots, zone=i.zone, codes=i.codes, alerts=i.alerts, status=i.status, outcome=i.outcome, reason=i.reason, called=i.called_at, safety=i.safety, engine=i.engine,
-                        facts=i.facts, cause=d.cause if d else None, sure=d.confidence if d else None, evidence=d.evidence if d else None, next=d.next_step if d else None, action=d.action if d else None, proposed=TEXT.get(d.action) if d else None, attempts=i.attempts, closed=i.closed_at, trace=i.trace[-20:])
+                        facts=i.facts, agents=[AGENTS[k]['name'] for k in i.agents], agent_keys=i.agents, act_by=i.act_by, advice=i.advice, plan=i.plan, moved=i.moved, verified=i.verified, telemetry=tele, cause=d.cause if d else None, sure=d.confidence if d else None, evidence=d.evidence if d else None, next=d.next_step if d else None, action=d.action if d else None, proposed=TEXT.get(d.action) if d else None, attempts=i.attempts, closed=i.closed_at, trace=i.trace[-24:])
         show = [i for i in s.incidents if i.status != 'closed'] + [i for i in s.incidents if i.status == 'closed' and i.outcome != 'Cleared by itself'][-30:]
         hours = collections.Counter(int((i.t + self.offset) // 3600) % 24 for i in s.incidents)
         called = collections.Counter(int((i.called_at + self.offset) // 3600) % 24 for i in s.incidents if i.called_at is not None)
         outcomes = collections.Counter(i.outcome or 'Still open' for i in s.incidents)
         self.snapshot = json.dumps(dict(background=self.background, outcomes=outcomes, hours=[[h, n, called[h]] for h, n in hours.items()],
-            reached=dict(safety=sum(i.safety for i in s.incidents), diagnosis=sum(i.diagnosis is not None for i in s.incidents),
+            report=report(s, now, self.night.fleet if self.night else None), shadow=self.mode == 'live' and not self.commands,
+            reached=dict(agents=collections.Counter(k for i in s.incidents for k in i.agents), planned=sum(i.plan is not None for i in s.incidents), correlated=sum(len(i.robots) > 1 for i in s.incidents), safety=sum(i.safety for i in s.incidents), diagnosis=sum(i.diagnosis is not None for i in s.incidents),
                          deferred=sum(i.status == 'deferred' for i in s.incidents), acted=sum(i.attempts > 0 for i in s.incidents)),
             mode=self.mode, day=self.day, now=now, offset=self.offset, done=now >= self.end, playing=self.playing, speed=self.speed, auto=self.auto, ask=self.ask, thinking=self.thinking,
             engine=self.engine, engine_name=self.diagnoser.name, ai=dict(calls=self.diagnoser.calls, failures=self.diagnoser.failures, seconds=self.diagnoser.seconds, error=self.diagnoser.last_error),
@@ -164,16 +174,58 @@ class EventIn(BaseModel):
     data: dict[str, float | bool | str] = {}
 
 
-@app.post('/events')
-def events(items: list[EventIn], authorization: str = Header('')):
-    """Set SENTINEL_TOKEN to require 'Authorization: Bearer <token>' from robots."""
+def fleet_only(authorization: str = Header('')):
+    """Set SENTINEL_TOKEN to require 'Authorization: Bearer <token>' from the fleet manager."""
     token = os.environ.get('SENTINEL_TOKEN')
     if token and not secrets.compare_digest(authorization.encode(), f'Bearer {token}'.encode()): raise HTTPException(401, 'wrong token')
     if run.mode != 'live': raise HTTPException(409, 'switch the screen to live robots first')
+
+
+class Reading(BaseModel):
+    robot: str = Field(max_length=60); zone: str | None = Field(None, max_length=60)
+    data: dict[str, float | bool] = Field(max_length=40)
+
+
+class Job(BaseModel):
+    id: str = Field(max_length=60)
+    minutes_left: float = Field(ge=0, le=1440, description='work still to do')
+    due_in_minutes: float = Field(ge=-1440, le=2880)
+
+
+class Plan(BaseModel):
+    robot: str = Field(max_length=60); zone: str | None = Field(None, max_length=60)
+    missions: list[Job] = Field(max_length=100)
+
+
+@app.post('/events', dependencies=[Depends(fleet_only)])
+def events(items: list[EventIn]):
     def work():
         for e in items: run.sup.handle(Event(run.wall(), **e.model_dump()))
         run.names = sorted(set(run.names) | {e.robot for e in items})
     run.todo.put(work); return {'accepted': len(items)}
+
+
+def to_manager(items, use):
+    def work():
+        if not run.manager: return                              # the screen was switched in the meantime
+        for x in items: use(run.manager, x, run.wall())
+        run.names = sorted(set(run.names) | {x.robot for x in items})
+    run.todo.put(work); return {'accepted': len(items)}
+
+
+@app.post('/telemetry', dependencies=[Depends(fleet_only)])
+def telemetry(items: list[Reading]): return to_manager(items, lambda m, x, now: m.add_telemetry(x.robot, now, x.data, x.zone))
+
+
+@app.post('/missions', dependencies=[Depends(fleet_only)])
+def missions(items: list[Plan]):
+    return to_manager(items, lambda m, x, now: m.set_missions(x.robot, [dict(id=j.id, left=j.minutes_left * 60, due=now + j.due_in_minutes * 60) for j in x.missions], x.zone))
+
+
+@app.get('/commands', dependencies=[Depends(fleet_only)])
+def commands(after: int = Query(0, ge=0)):
+    """Commands with an id above `after`. Work in `moves` is in seconds."""
+    return dict(shadow=not run.commands, commands=run.manager.released(after) if run.manager else [])
 
 
 @app.get('/state')
@@ -191,18 +243,24 @@ class Question(BaseModel):
 def lookup(q, s):
     """Exact answers straight from the supervisor's data, for the common questions."""
     inc, low = s['incidents'], q.lower()
-    def line(i): return f"{', '.join(i['robots'])}: {i['cause'] or ', '.join(i['codes'])} - {i['outcome'] or i['status']}{'. Reason: ' + i['reason'] if i['reason'] else ''}"
+    def line(i): return f"{', '.join(i['robots'])}: {i['cause'] or ', '.join(i['codes'])} - {i['outcome'] or i['status']}{'. Reason: ' + i['reason'] if i['reason'] else ''}{'. Do: ' + i['advice'] if i['advice'] else ''}{f". {max(0, i['act_by'] - s['now']) / 60:.0f} min to act" if i['act_by'] and i['status'] in ('person', 'approval') else ''}"
     named = [r[0] for r in s['robots'] if r[0].lower() in low]
     if named:
         mine = [i for i in inc if named[0] in i['robots']]
         if not mine: return f'{named[0]} has no incident on record. It is working.'
         i = mine[-1]; return line(i) + '\n' + '\n'.join(f'- {step}: {note}' for _, step, note in i['trace'])
     if re.search(r'\b(call|calls|waiting|need me|urgent|first|priority)\b', low):
-        need = sorted((i for i in inc if i['status'] in ('person', 'approval')), key=lambda i: not i['safety'])     # safety cases first
+        need = sorted((i for i in inc if i['status'] in ('person', 'approval')), key=lambda i: (not i['safety'], i['act_by'] or 1e12))     # safety first, then the least time
         return '\n'.join(map(line, need)) if need else 'No calls are waiting.'
+    if re.search(r'\bmissions?\b', low):
+        m = s['report']['missions']
+        if not m: return 'The robots have sent no missions.'
+        return (f"{m['done']} of {m['total']} missions done, {m['on_time']} on time. " if m['total'] else '') + f"{m['open']} open, {len(m['at_risk'])} at risk of being late, {m['moved']} moved to other robots."
+    if re.search(r'\b(morning|to do|todo|outstanding)\b', low):
+        todo = s['report']['todo']; return '\n'.join(f"{', '.join(i['robots'])}: {i['cause']}. {i['todo'] or 'Check the robot'}" for i in todo[:8]) if todo else 'Nothing is waiting.'
     if re.search(r'\b(status|fleet|summary|report|how many)\b', low):
         st, n = s['stats'], collections.Counter(r[1] for r in s['robots'])
-        return f"{n[0]} working, {n[1]} handled by agents, {n[2]} waiting for a person.\n{st['alerts']} alerts, {st['incidents']} incidents, {st['calls']} operator calls, {st['resolved']} fixed by agents."
+        return f"{n[0]} working, {n[1]} handled by agents, {n[2]} waiting for a person, {n[3]} stopped with their work moved.\n{st['alerts']} alerts, {st['incidents']} incidents, {st['calls']} operator calls, {st['resolved']} fixed by agents."
 
 
 @app.post('/chat', dependencies=[Depends(ours)])
@@ -224,7 +282,7 @@ def chat(m: Question):
 
 
 if __name__ == '__main__':
-    p = argparse.ArgumentParser(); p.add_argument('--engine', default='smart', choices=['rules', 'smart', 'local', 'claude']); p.add_argument('--port', type=int, default=8770); p.add_argument('--open', action='store_true'); a = p.parse_args()
-    run = Runner(a.engine); run.start()
+    p = argparse.ArgumentParser(); p.add_argument('--engine', default='smart', choices=['rules', 'smart', 'local', 'claude']); p.add_argument('--port', type=int, default=8770); p.add_argument('--commands', action='store_true', help='release commands to the live fleet manager'); p.add_argument('--open', action='store_true'); a = p.parse_args()
+    run = Runner(a.engine, a.commands); run.start()
     if a.open: webbrowser.open(f'http://127.0.0.1:{a.port}')
     uvicorn.run(app, host='127.0.0.1', port=a.port, log_level='warning')

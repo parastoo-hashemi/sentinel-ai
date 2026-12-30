@@ -1,9 +1,11 @@
-Sentinel.ai is an AI supervision platform that enables a single operator to manage 240 autonomous robots.
+Sentinel.ai
 
-Robot fleets generate a high volume of alerts, from blocked doors to sensor failures. Many do not require human intervention, yet each competes for the operator's attention, increasing the risk of missing a critical event.
+Supervision layer for your autonomous robot fleets.
 
-Sentinel.ai analyses robot logs, consolidates related alerts into single incidents, and uses a large language model to identify the probable cause. An AI agent then resolves the issue, defers it to a one-page morning report, or escalates it to the operator. Fixed safety rules ensure that critical risks are always escalated.
+A single obstruction can trigger dozens of robot alerts. Operators must sift through logs to find the cause and decide whether the shift’s work is at risk. As fleets grow, manual investigation limits how many robots one person can supervise.
 
-Performance will be measured by false alarms per robot and missed critical events. Our target customers are cleaning and facility management companies.
+Designed to work with existing fleet managers, Sentinel.ai correlates alerts across robots by time, location and fault type. A supervisor dispatches specialized AI agents on demand. They analyze telemetry captured just before and after each fault, identify likely causes and assess whether rerouting or reassigning tasks can keep missions on schedule.
 
-In conclusion, Sentinel.ai shifts fleet supervision from constant monitoring to focused decision-making, allowing companies to scale robot operations while keeping humans in control.
+Safety-critical alerts reach the operator immediately. For other incidents, Sentinel.ai weighs the risk of waiting against the fleet’s ability to recover. When a person can change the outcome, it recommends a specific action and estimates how long the operator has to act.
+
+A morning report summarizes completed missions, verified recoveries and outstanding actions. The goal is to help one person supervise a fleet of robots overnight with fewer interruptions and no increase in missed critical incidents.

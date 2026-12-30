@@ -16,11 +16,15 @@ For Claude instead, set up an Anthropic sign-in or API key and choose "Claude" o
 
 | Path | What it is |
 |---|---|
-| `backend/supervisor.py` | The product: grouping, safety rules, action gate, escalation, audit trail (`audit.db`) |
-| `backend/diagnose.py` | Cause finding: fixed rules, local AI or Claude, with timeout and fallback to rules |
+| `backend/supervisor.py` | The product: correlation, safety rules, agent dispatch, risk, action gate, escalation, audit trail (`audit.db`) |
+| `backend/agents.py` | The specialist agents: their fields, signals and telemetry checks |
+| `backend/planner.py` | Mission planner: who can take over work, and how long a person has to act |
+| `backend/fleet_manager.py` | Connection to a fleet manager, simulated or live |
+| `backend/report.py` | Morning report |
+| `backend/diagnose.py` | Runs the agents: fixed rules, local AI or Claude, with timeout and fallback to rules |
 | `backend/fleet.py` | SimPy robots. Plays the fleet; keeps the true cause hidden |
 | `backend/replay.py` | The same supervisor on a real day of the PUDU logs |
-| `backend/server.py` | API: `/state`, `/control`, `/events` (live robots), `/chat` |
+| `backend/server.py` | API: `/state`, `/control`, `/chat`, and for live robots `/events`, `/telemetry`, `/missions`, `/commands` |
 | `frontend/` | Dashboard: Panorama, Fleet, Chat, Statistics, Morning report |
 | `backend/night.py`, `bench.py` | Measure a full night, and diagnosis accuracy on known causes |
 
@@ -36,8 +40,8 @@ Choose "Live robots" on the screen first. Set `SENTINEL_TOKEN` to require `Autho
 ## What is real and what is not
 
 - Real: the supervisor, the safety rules, the AI calls, the audit trail, the event intake, and fault rates measured from real logs.
-- Simulated: the robots. Fix success, spill, contact and overheating rates are assumptions.
-- Not built: an adapter that sends commands to a real robot vendor, user accounts, and remote access. The server listens on this computer only.
+- Simulated: the robots, their telemetry and their missions. Fix success, and the spill, contact, overheating and network fault rates, are assumptions.
+- Not built: a translator for a specific vendor's fleet manager, user accounts, and remote access. The server listens on this computer only.
 - Log replay cannot say whether a decision was right, because the logs do not record true causes.
 
 Data: Alpay et al. 2026, PUDU Robot Operation Logs, doi 10.57967/hf/8635, CC BY 4.0.

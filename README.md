@@ -16,32 +16,48 @@ the one that matters gets missed.
 
 ## How it works
 
-1. **Group.** Related alerts become one incident.
-2. **Check safety.** Contact with a person, a drop, or a hot battery goes straight to the operator. No AI is asked.
-3. **Diagnose.** Fixed rules settle clear cases. A local language model looks at unclear ones.
-4. **Gate.** Only approved commands for that alert type pass. A command to 4 or more robots needs approval.
-5. **Act and check.** If the robot does not resume after two attempts, the operator is called.
+1. **Correlate.** Alerts from several robots become one incident when the kind of fault, the area and the time match.
+2. **Check safety.** Contact with a person, a drop, a pressed emergency stop, or a hot battery goes straight to the operator. No AI is asked.
+3. **Dispatch agents.** The supervisor calls only the specialists an incident needs: navigation, hardware, power or network.
+   Each compares telemetry from before and after the fault. Fixed checks settle clear cases, a local language model looks at unclear ones.
+   The AI cannot overrule a danger that the telemetry proves.
+4. **Weigh waiting against recovery.** Sentinel compares the time left before a mission is late with how often the fix works.
+5. **Gate, act and verify.** Only approved commands for that alert type pass. A command to 4 or more robots needs approval.
+   A recovery counts as verified only when telemetry shows the robot driving.
+6. **Move the work.** If a robot needs repair, nearby robots with spare time take over its missions and the repair waits for morning.
+   If they cannot take everything, the operator is called with a specific action and the time left to act.
 
 Every step is written to an audit trail. If the AI is down or returns an unusable answer, the fixed rules take over.
+The morning report lists completed missions, verified recoveries and outstanding repairs.
 
 ![Architecture: robot events pass through grouping, safety rules, diagnosis, action gate and checks](sentinel/docs/architecture.png)
 
 ## Results
 
-One simulated 8-hour night with 240 robots, fixed rules only, seed 1:
+Average of 300 simulated 8-hour nights with 240 robots, fixed rules only:
 
-| Measure | Value |
-|---|---|
-| Alerts | 1,082 |
-| Incidents after grouping | 417 |
-| Calls to the operator | 18 |
-| Approval requests | 7 |
-| Critical faults missed | 0 of 4 |
-| False alarms | 2 |
+| Per night | Without telemetry and missions | With them |
+|---|---|---|
+| Robot alarms, one per robot and fault | 443 | 442 |
+| Calls to the operator | 21.3 | **9.2** |
+| Approval requests | 6.1 | 6.3 |
+| False alarms | 4.3 | 1.5 |
+| Critical faults missed | 0 of 3.1 | 0 of 3.0 |
+| Missions late, of 720 | 0.3 | 0.1 |
 
-On one day of real robot logs (10 September 2025, 14 robots), 701 log lines became 171 alerts, 22 incidents and
-10 operator calls. The logs do not record true causes, so this shows what Sentinel would have done, not whether
-it was right.
+The robots, their telemetry patterns and their missions are simulated, and the checks look for the same patterns the
+simulator produces. This shows that the logic works, not how well it would do on a real fleet.
+
+### On real robot logs
+
+All 300 days of the logs, fixed rules only. 146,466 log lines from 46 robots became 32,418 alerts, 2,344 incidents and
+867 operator calls: 2.9 calls per day on average, 15 on the worst day.
+
+- The robots were not connected, so no fix was really sent. Some of these calls may not have been needed with working fixes.
+- The logs do not record true causes, missions or continuous telemetry, so this does not show whether each decision was right.
+- **Found and fixed with these logs:** Sentinel used to treat a pressed emergency stop as a wheel error and propose a command.
+  Now it sends no command to that robot until the robot reports working or telemetry shows it driving. 164 of the calls are emergency stops.
+- **Open question:** 920 incidents with a collision warning went to the morning report without a call.
 
 ## Quick start
 
@@ -70,29 +86,44 @@ The dashboard opens at <http://127.0.0.1:8770>. Press **Start**, or cause a prob
 Run these from the `sentinel` folder:
 
 ```bash
-.venv/bin/python backend/night.py --engine rules --seed 1    # the simulated night
+.venv/bin/python backend/night.py --engine rules --nights 300            # the simulated nights
+.venv/bin/python backend/night.py --engine rules --nights 300 --no-plan  # the same without telemetry and missions
 .venv/bin/python backend/replay.py                           # one day of real logs
+.venv/bin/python backend/replay_all.py                       # all days, compared with the service workbook
 .venv/bin/python backend/bench.py rules                      # diagnosis accuracy on known causes
 .venv/bin/python -m pytest -q backend                        # tests
 ```
 
-### Send events from a robot
+### Connect a fleet manager
 
-Choose **Live robots** on the screen, then:
+Choose **Live robots** on the screen. The fleet manager then uses four addresses:
+
+| Address | Purpose |
+|---|---|
+| `POST /events` | Alerts, and `TaskResumed` when a robot works again |
+| `POST /telemetry` | Sensor readings, about every 10 seconds |
+| `POST /missions` | Open missions of each robot. Send again after every change, which also confirms a handover |
+| `GET /commands?after=<last id>` | Commands to carry out |
+
+Sentinel starts in shadow mode: it shows commands but releases none. Start the server with `--commands` to release them.
 
 ```bash
 curl -X POST http://127.0.0.1:8770/events -H 'Content-Type: application/json' \
-  -d '[{"robot":"Floor2-A","code":"LostLocalization","level":"Error"}]'
+  -d '[{"robot":"Floor2-A","code":"LostLocalization","level":"Error","zone":"Floor 2"}]'
+curl -X POST http://127.0.0.1:8770/telemetry -H 'Content-Type: application/json' \
+  -d '[{"robot":"Floor2-A","zone":"Floor 2","data":{"speed_mps":0,"map_match_pct":20}}]'
+curl -X POST http://127.0.0.1:8770/missions -H 'Content-Type: application/json' \
+  -d '[{"robot":"Floor2-A","zone":"Floor 2","missions":[{"id":"Lobby","minutes_left":40,"due_in_minutes":180}]}]'
 ```
 
 Set `SENTINEL_TOKEN` to require `Authorization: Bearer <token>`.
 
 ## What is real and what is not
 
-- **Real:** the supervisor, safety rules, local AI calls, dashboard, audit trail, event intake, and fault rates measured from real logs.
-- **Simulated:** the robots. Fix success, spill, contact and overheating rates are assumptions.
-- **Not built:** an adapter that sends commands to a robot vendor, user accounts, and remote access. The server listens on this computer only.
-- **Not proven:** that the AI does better than plain rules. On the known-cause test, fixed rules alone choose the right action in 16 of 22 cases.
+- **Real:** the supervisor, safety rules, local AI calls, mission planner, dashboard, audit trail, fleet manager interface, and fault rates measured from real logs.
+- **Simulated:** the robots, their telemetry and their missions. Fix success, and the spill, contact, overheating and network fault rates, are assumptions.
+- **Not built:** a translator for a specific vendor's fleet manager (the interface has only been tested with test data), user accounts, and remote access. The server listens on this computer only.
+- **Not proven:** that the AI does better than plain rules. On the known-cause test, the fixed checks and the local AI agents both choose the right action in 24 of 24 cases. The simulator makes these cases clear, so real faults will be harder.
 
 ## Project layout
 

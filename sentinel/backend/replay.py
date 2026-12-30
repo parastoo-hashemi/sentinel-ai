@@ -15,9 +15,9 @@ LOG = pathlib.Path(__file__).resolve().parents[2] / 'robot-logs' / 'public_robot
 
 def day_events(day):
     d = pd.read_parquet(LOG, columns=['robot_id', 'product_code', 'task_time', 'error_type', 'error_level', 'error_detail'])
-    d = d[d.task_time.dt.strftime('%Y-%m-%d') == day].drop_duplicates().sort_values('task_time')
+    d = d[d.task_time.dt.strftime('%Y-%m-%d') == day].fillna({'error_detail': ''}).drop_duplicates().sort_values('task_time')
     start = pd.Timestamp(day)
-    return [Event((r.task_time - start).total_seconds(), f'{r.product_code}-{r.robot_id[-4:]}', r.error_type, r.error_level, r.error_detail or '') for r in d.itertuples()]
+    return [Event((r.task_time - start).total_seconds(), f'{r.product_code}-{r.robot_id[-8:]}', r.error_type, r.error_level, r.error_detail or '') for r in d.itertuples()]
 
 
 def replay(day, diagnoser, **kw):

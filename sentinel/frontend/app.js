@@ -6,41 +6,45 @@ const api=(path,b)=>fetch(path,{method:'POST',headers:{'Content-Type':'applicati
 const post=async b=>{const r=await api('/control',b);if(!r.ok)alert('That did not work: '+await r.text())};
 const clock=t=>{t=Math.floor(t+S.offset)%86400;return[t/3600,t%3600/60].map(x=>String(Math.floor(x)).padStart(2,'0')).join(':')};
 const who=i=>i.robots.length===1?i.robots[0]:i.robots.length+' robots',pct=x=>Math.round(x*100)+'%';
-const STATUS={grouping:'Grouping alerts',thinking:'Diagnosing',acting:'Agents fixing',approval:'Needs approval',person:'Operator called',technician:'Technician on the way',deferred:'In morning report',closed:'Closed'};
-const dot=i=>['person','approval','technician'].includes(i.status)?'person':['acting','thinking'].includes(i.status)?'agents':i.status==='grouping'?'wait':'';
-const COLOR=['#2bb3b8','#f0a32b','#f0525f'],NAME=['Working','Handled by agents','Waiting for a person'];
-const need=()=>S.incidents.filter(i=>i.status==='person'||i.status==='approval').sort((a,b)=>b.safety-a.safety||a.called-b.called);
+const STATUS={grouping:'Grouping alerts',thinking:'Diagnosing',acting:'Agents fixing',approval:'Needs approval',person:'Operator called',technician:'Technician on the way',verifying:'Checking recovery',handover:'Moving its work',deferred:'In morning report',closed:'Closed'};
+const dot=i=>['person','approval','technician'].includes(i.status)?'person':['acting','thinking','verifying','handover'].includes(i.status)?'agents':i.status==='grouping'?'wait':'';
+const COLOR=['#2bb3b8','#f0a32b','#f0525f','#8793b0'],NAME=['Working','Handled by agents','Waiting for a person','Stopped, work moved'];
+const need=()=>S.incidents.filter(i=>i.status==='person'||i.status==='approval').sort((a,b)=>b.safety-a.safety||(a.act_by??1e12)-(b.act_by??1e12));
 const stats=()=>S.stats;
+const title=i=>i.safety&&i.reason?i.reason:i.cause||i.codes.join(', ');
+const left=i=>{if(i.act_by==null)return'No estimate';const m=Math.floor((i.act_by-S.now)/60);return i.safety||m<1?'Now':m<60?m+' min':Math.floor(m/60)+' h '+m%60+' min'};
 
 /* ---- panorama: each part of the supervisor, with what it has done ---- */
 const PARTS=[ // key, name, what it is, AI or fixed code, count, which jobs
- ['log','Log reader','Reads robot events','fixed',()=>stats().events,()=>true],
- ['group','Alert grouping','Many alerts, one case','fixed',()=>stats().incidents,()=>true],
+ ['group','Correlation','By time, place, fault','fixed',()=>stats().incidents,()=>true],
  ['safety','Safety rules','Call at once, no AI','fixed',()=>S.reached.safety,i=>i.safety],
- ['diagnose','Diagnosis agent','Finds the cause','ai',()=>S.reached.diagnosis,i=>i.cause],
- ['gate','Action gate','Allowed commands only','fixed',()=>S.reached.acted+stats().signoffs,i=>i.attempts||i.status==='approval'],
- ['recover','Recovery agent','Sends the fix','fixed',()=>stats().commands,i=>i.attempts],
+ ...[['navigation','Navigation agent','Paths and position'],['hardware','Hardware agent','Sensors, wheels, tank'],['power','Power agent','Battery and charging'],['network','Network agent','Lost connections']].map(([k,n,d])=>[k,n,d,'ai',()=>S.reached.agents[k]||0,i=>i.agent_keys.includes(k)]),
+ ['planner','Mission planner','Can the work move?','fixed',()=>S.reached.planned,i=>i.plan],
+ ['gate','Action gate','Allowed commands only','fixed',()=>stats().commands,i=>i.attempts||i.status==='approval'],
  ['escalate','Escalation','Calls the operator','fixed',()=>stats().calls,i=>i.called!=null],
  ['handover','Morning report','What can wait','fixed',()=>S.reached.deferred,i=>i.status==='deferred']];
 const seen={};
 function buildGraph(){
   const cx=450,cy=320;
-  const pos=PARTS.map((p,k)=>{const a=-Math.PI/2+k*Math.PI/4;return[cx+300*Math.cos(a),cy+228*Math.sin(a)-16]});
+  const pos=PARTS.map((p,k)=>{const a=-Math.PI/2+k*2*Math.PI/PARTS.length;return[cx+345*Math.cos(a),cy+245*Math.sin(a)-16]});
   $('graph').innerHTML=PARTS.map((p,k)=>`<path class="link" id="l-${p[0]}" d="M${cx} ${cy}Q${(cx+pos[k][0])/2+(pos[k][1]-cy)*.12} ${(cy+pos[k][1])/2-(pos[k][0]-cx)*.12} ${pos[k]}"/>`).join('')+
    `<g class="core"><circle cx="${cx}" cy="${cy}" r="72"/><text x="${cx}" y="${cy-4}" font-size="18" font-weight="700">Sentinel</text><text x="${cx}" y="${cy+18}" class="sub">Supervisor</text></g>`+
-   PARTS.map(([k,n,d,t],j)=>{const[x,y]=pos[j];return`<g class="node ${t==='ai'?'':'fixed'}" id="n-${k}" data-k="${k}" tabindex="0" role="button" aria-label="${n}"><circle cx="${x}" cy="${y}" r="46"/><text x="${x}" y="${y+4}" class="num" id="c-${k}">0</text><text x="${x}" y="${y+22}" class="sub">${t==='ai'?'AI':'code'}</text><text x="${x}" y="${y+66}" font-size="14" font-weight="600">${n}</text><text x="${x}" y="${y+82}" class="sub">${d}</text></g>`}).join('');
+   PARTS.map(([k,n,d,t],j)=>{const[x,y]=pos[j];return`<g class="node ${t==='ai'?'':'fixed'}" id="n-${k}" data-k="${k}" tabindex="0" role="button" aria-label="${n}"><circle cx="${x}" cy="${y}" r="42"/><text x="${x}" y="${y+4}" class="num" id="c-${k}">0</text><text x="${x}" y="${y+22}" class="sub">${t==='ai'?'AI':'code'}</text><text x="${x}" y="${y+60}" font-size="14" font-weight="600">${n}</text><text x="${x}" y="${y+76}" class="sub">${d}</text></g>`}).join('');
   const pick=e=>{const g=e.target.closest('.node');if(g){filter=filter===g.dataset.k?null:g.dataset.k;draw()}};
   $('graph').onclick=pick;$('graph').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();pick(e)}};
 }
 function panorama(){
   const now=performance.now();
-  for(const[k,,,,count]of PARTS){const c=count();if(!seen[k]||seen[k].c!==c)seen[k]={c,at:seen[k]?now:0};const hot=now-seen[k].at<900,busy=k==='diagnose'&&S.thinking!=null;
+  for(const[k,,,,count]of PARTS){const c=count();if(!seen[k]||seen[k].c!==c)seen[k]={c,at:seen[k]?now:0};const hot=now-seen[k].at<900,busy=S.thinking!=null&&!!S.incidents.find(i=>i.id===S.thinking)?.agent_keys.includes(k);
     $('c-'+k).textContent=c.toLocaleString('en');$('n-'+k).classList.toggle('hot',hot);$('n-'+k).classList.toggle('busy',busy);$('n-'+k).classList.toggle('sel',filter===k);$('l-'+k).classList.toggle('hot',hot||busy)}
   const p=PARTS.find(p=>p[0]===filter);$('jobsT').textContent=p?p[1]+' jobs':'Recent jobs';$('all').hidden=!p;
-  put('jobs',S.incidents.filter(p?p[5]:()=>true).sort((a,b)=>b.t-a.t).map(i=>`<button class="job" data-j="${i.id}"><b>${esc(who(i))}: ${esc(i.cause||i.codes.join(', '))}</b><small><span><span class="dot ${dot(i)}"></span>${esc(i.outcome||STATUS[i.status])}</span><span>${clock(i.t)}</span></small></button>`).join('')||'<div class="empty">No jobs yet. Press Start, or cause a problem on the Fleet page.</div>');
+  put('jobs',S.incidents.filter(p?p[5]:()=>true).sort((a,b)=>b.t-a.t).map(i=>`<button class="job" data-j="${i.id}"><b>${esc(who(i))}: ${esc(title(i))}</b><small><span><span class="dot ${dot(i)}"></span>${esc(i.outcome||STATUS[i.status])}</span><span>${clock(i.t)}</span></small></button>`).join('')||'<div class="empty">No jobs yet. Press Start, or cause a problem on the Fleet page.</div>');
 }
 
 /* ---- one job, step by step ---- */
+const SIGNAL={speed_mps:'Speed, m/s',battery_temp_c:'Battery, °C',battery_pct:'Battery, %',wheel_current_a:'Wheel current, A',camera_fps:'Camera pictures per second',camera_usb_present:'Camera connected',map_match_pct:'Map match, %',signal_dbm:'Radio signal, dBm',obstacle_m:'Nearest obstacle, m',waste_tank_pct:'Waste tank, %'};
+const show1=v=>v==null?'-':v===true?'yes':v===false?'no':v;
+const teleTable=i=>{const k=Object.keys(i.telemetry).sort();return k.length?`<h3>Telemetry before and after the fault</h3><table><tr><th>Signal</th><th>Before</th><th>After</th></tr>${k.map(n=>`<tr><td>${esc(SIGNAL[n]||n)}</td><td>${esc(show1(i.telemetry[n].before))}</td><td>${esc(show1(i.telemetry[n].now))}</td></tr>`).join('')}</table>`:''};
 function drawJob(){
   const i=S.incidents.find(i=>i.id===job);if(!i)return;
   const step=(name,state,label,text)=>`<div class="step ${state}"><b>${name}</b><span class="tag">${label}</span><div class="dim">${esc(text)}</div></div>`;
@@ -48,13 +52,14 @@ function drawJob(){
   $('jt').textContent=`Job ${i.id}: ${who(i)}`;
   put('job',`<p class="dim">${clock(i.t)}${i.closed!=null?' to '+clock(i.closed):''} · ${esc(STATUS[s])}</p><div class="pipe">`+
    step('1. Alerts','done','done',`${i.alerts} alerts: ${i.codes.join(', ')}`)+
-   step('2. Grouping',s==='grouping'?'run':'done',s==='grouping'?'running':'done',`${i.robots.length} robot${i.robots.length>1?'s':''}`)+
+   step('2. Correlation',s==='grouping'?'run':'done',s==='grouping'?'running':'done',`${i.robots.length} robot${i.robots.length>1?'s':''}`)+
    step('3. Safety rules',i.safety?'stop':'done',i.safety?'matched':'passed',i.safety?'AI not asked':'No safety code')+
-   step('4. Diagnosis',i.cause?'done':s==='thinking'?'run':'skip',i.cause?pct(i.sure)+' sure':s==='thinking'?'running':'not run',i.cause?`${i.cause} (${i.engine})`:'')+
+   step('4. Agents',i.cause?'done':s==='thinking'?'run':'skip',i.cause?pct(i.sure)+' sure':s==='thinking'?'running':'not run',i.cause?`${i.cause}. ${i.agents.join(', ')} (${i.engine})`:i.agents.join(', '))+
    step('5. Action',i.attempts?(s==='acting'?'run':'done'):s==='approval'?'run':'skip',i.attempts?`${i.attempts} sent`:s==='approval'?'asking':'none',i.proposed||'')+
-   step('6. Operator',s==='person'?'stop':called?'done':'skip',called?'called':'not needed',i.reason||'')+
-   step('7. Result',s==='closed'||s==='deferred'?'done':'run',s==='closed'?'closed':'open',i.outcome||STATUS[s])+'</div>'+
-   (i.evidence?`<h3>Diagnosis</h3><p><b>${esc(i.cause)}</b>. ${esc(i.evidence)}</p><p>Next step on site: ${esc(i.next)}</p>`:'')+
+   step('6. Mission plan',s==='handover'?'run':i.plan?'done':'skip',i.plan?'checked':'not needed',i.plan?`${i.moved.length} of ${i.plan.missions} missions moved`:'')+
+   step('7. Operator',s==='person'?'stop':called?'done':'skip',called?'called':'not needed',i.reason||'')+
+   step('8. Result',s==='closed'||s==='deferred'?'done':'run',s==='closed'?'closed':'open',(i.outcome||STATUS[s])+(i.verified?'. Confirmed by telemetry':''))+'</div>'+
+   (i.evidence?`<h3>Diagnosis</h3><p><b>${esc(i.cause)}</b>. ${esc(i.evidence)}</p><p>Next step on site: ${esc(i.advice||i.next)}</p>`:'')+teleTable(i)+
    `<h3>Audit trail</h3><ul class="log">${i.trace.map(([t,a,b])=>`<li><time>${clock(t)}</time><b>${esc(a)}</b><span>${esc(b)}</span></li>`).join('')}</ul>`+
    (i.facts?`<h3>What the diagnosis was given</h3><pre>${esc(JSON.stringify(i.facts,null,1))}</pre>`:''));
 }
@@ -62,10 +67,10 @@ const openJob=id=>{job=id;delete cache.job;drawJob();$('dlg').showModal()};
 
 /* ---- fleet page ---- */
 function fleet(){
-  const n=[0,0,0];S.robots.forEach(r=>n[r[1]]++);put('legend',NAME.map((x,k)=>`<i style="background:${COLOR[k]}"></i>${x}: <b>${n[k]}</b>`).join(''));
+  const n=[0,0,0,0];S.robots.forEach(r=>n[r[1]]++);put('legend',NAME.map((x,k)=>`<i style="background:${COLOR[k]}"></i>${x}: <b>${n[k]}</b>`).join(''));
   const sim=S.mode==='sim';$('causes').hidden=$('simopts').hidden=$('view').hidden=!sim;
   $('auto').checked=S.auto;$('background').checked=S.background;if(document.activeElement!==$('ask'))$('ask').value=S.ask*100;$('askv').textContent=pct(S.ask);
-  put('calls',need().map(i=>`<div class="call ${i.status==='approval'?'ok':''}"><b>${esc(who(i))}</b><p>${esc(i.cause||i.codes.join(', '))}</p><dl><dt>Why you</dt><dd>${esc(i.reason)}</dd>${i.evidence?`<dt>Evidence</dt><dd>${esc(i.evidence)} (${pct(i.sure)} sure)</dd>`:''}${i.status==='approval'?`<dt>Proposed</dt><dd>${esc(i.proposed)}</dd>`:i.next?`<dt>Next step</dt><dd>${esc(i.next)}</dd>`:''}<dt>Called</dt><dd>${clock(i.called)}</dd></dl><div class="chips">${(i.status==='approval'?[['approve','Approve'],['reject','Reject']]:[['technician','Send technician'],...(i.safety?[]:[['restart','Restart remotely']]),['dismiss','Dismiss']]).map(([c,t],k)=>`<button data-i="${i.id}" data-c="${c}" class="${k?'':'primary'}">${t}</button>`).join('')}<button data-j="${i.id}">Details</button></div></div>`).join('')||'<div class="empty">No calls waiting.</div>');
+  put('calls',need().map(i=>`<div class="call ${i.status==='approval'?'ok':''}"><b>${esc(who(i))}</b><p>${esc(title(i))}</p><dl><dt>Time to act</dt><dd><b>${left(i)}</b></dd><dt>Why you</dt><dd>${esc(i.reason)}</dd>${i.evidence?`<dt>Evidence</dt><dd>${esc(i.evidence)} (${pct(i.sure)} sure)</dd>`:''}${i.status==='approval'?`<dt>Proposed</dt><dd>${esc(i.proposed)}</dd>`:i.advice||i.next?`<dt>Do this</dt><dd>${esc(i.advice||i.next)}</dd>`:''}${i.moved.length?`<dt>Missions</dt><dd>${i.moved.length} of ${i.plan.missions} moved to other robots</dd>`:''}<dt>Called</dt><dd>${clock(i.called)}</dd></dl><div class="chips">${(i.status==='approval'?[['approve','Approve'],['reject','Reject']]:[['technician','Send technician'],...(i.safety?[]:[['restart','Restart remotely']]),['dismiss','Dismiss']]).map(([c,t],k)=>`<button data-i="${i.id}" data-c="${c}" class="${k?'':'primary'}">${t}</button>`).join('')}<button data-j="${i.id}">Details</button></div></div>`).join('')||'<div class="empty">No calls waiting.</div>');
 }
 const cv=$('map'),g=cv.getContext('2d'),AISLES=13,aisle=i=>.05+i*.075,LOOP=[];for(let i=0;i<AISLES;i++){const y=aisle(i);LOOP.push([i%2?.95:.06,y],[i%2?.06:.95,y])}LOOP.push([.025,aisle(AISLES-1)],[.025,aisle(0)]);
 const LEG=LOOP.map((a,i)=>{const b=LOOP[(i+1)%LOOP.length];return[a,b,Math.hypot(b[0]-a[0],b[1]-a[1])]}),LEN=LEG.reduce((n,l)=>n+l[2],0);
@@ -83,7 +88,7 @@ function paint(){
 
 /* ---- the floor in 3D: a small perspective camera on the plain canvas ---- */
 const SIZE=1.12,HOME={yaw:-.2,pitch:.8,zoom:.79,tx:0,tz:0,follow:null},cam={...HOME},CALM=matchMedia('(prefers-reduced-motion:reduce)').matches;
-const SIDE=['#1f8f95','#c47f14','#c93642'],TOP=['#46d3d8','#ffc15a','#ff7480'];
+const SIDE=['#1f8f95','#c47f14','#c93642','#5d6885'],TOP=['#46d3d8','#ffc15a','#ff7480','#a9b4cf'];
 function proj(x,y,z){x-=cam.tx;z-=cam.tz;const c=Math.cos(cam.yaw),s=Math.sin(cam.yaw),X=x*c-z*s,Z=x*s+z*c,sp=Math.sin(cam.pitch),cp=Math.cos(cam.pitch),depth=Z*cp+y*sp,k=1700/(1700-depth)*cam.zoom;return[604+X*k,352+(Z*sp-y*cp)*k,k,depth]}
 const world=(px,py)=>[(px-.5)*1200,(py-.5)*900];
 function quad(pts,fill,stroke){g.beginPath();pts.forEach((p,i)=>{const[x,y]=proj(...p);i?g.lineTo(x,y):g.moveTo(x,y)});g.closePath();if(fill){g.fillStyle=fill;g.fill()}if(stroke){g.strokeStyle=stroke;g.lineWidth=1.5;g.stroke()}}
@@ -119,10 +124,10 @@ function sprite(st,head,pitch,res){
   byDepth([17,-17].map(s=>[-7,s,()=>{solid(round(-7,s,17,6),0,11,'#222b42');solid(round(-7,s*1.19,6,1.4),3,8,'#8c9bbd')}]));
   solid(round(0,0,44,34),4,13,'#3a4668');                              // chassis
   solid(round(0,0,45,35),13,16.5,SIDE[st],1.3);                        // light strip in the state colour
-  solid(round(0,0,43,33),16.5,29,['#dfe6f5','#ffbe45','#ff5563'][st]);       // shell, painted when something is wrong
+  solid(round(0,0,43,33),16.5,29,['#dfe6f5','#ffbe45','#ff5563','#8793b0'][st]);       // shell, painted when something is wrong
   byDepth([
     [-9,0,()=>{solid(round(-9,0,22,27),29,42,'#3f8fd8',1.25);solid(round(-9,0,23,28),42,45,'#e8eefc');solid(round(-11,0,8,8,1),45,47,'#56648a')}],   // water tank and cap
-    [13,0,()=>{solid(round(12,0,13,22),29,47,['#eef2fc','#ffd27a','#ff8a94'][st]);
+    [13,0,()=>{solid(round(12,0,13,22),29,47,['#eef2fc','#ffd27a','#ff8a94','#a9b4cf'][st]);
       if(ch*0+sh>-.15){poly([[18.6,32,-8.5],[18.6,32,8.5],[18.6,45,8.5],[18.6,45,-8.5]],'#0b1426','#2c3a5e');       // screen face
         for(const s of[-3.6,3.6]){const[x,y]=P(19,39.5,s);q.fillStyle=eye;q.beginPath();q.ellipse(x,y,1.9,2.4,0,0,7);q.fill()}
         q.strokeStyle=eye;q.lineWidth=1;q.beginPath();q.moveTo(...P(19,35,-3));q.quadraticCurveTo(...P(19,st===2?36.6:33.6,0),...P(19,35,3));q.stroke()}
@@ -133,7 +138,7 @@ function sprite(st,head,pitch,res){
 }
 function robot(x,z,a,st,t){
   const[fx,fy,k]=proj(x,0,z),s=k*SIZE;
-  if(st){const beat=CALM?.5:(t/700)%1;g.strokeStyle=COLOR[st];g.lineWidth=3;const was=g.globalAlpha;g.globalAlpha=1-beat*.8;g.beginPath();g.ellipse(fx,fy,(30+28*beat)*s,(30+28*beat)*s*Math.sin(cam.pitch),0,0,7);g.stroke();g.globalAlpha=was}
+  if(st&&st<3){const beat=CALM?.5:(t/700)%1;g.strokeStyle=COLOR[st];g.lineWidth=3;const was=g.globalAlpha;g.globalAlpha=1-beat*.8;g.beginPath();g.ellipse(fx,fy,(30+28*beat)*s,(30+28*beat)*s*Math.sin(cam.pitch),0,0,7);g.stroke();g.globalAlpha=was}
   oval(fx+4*s,fy+2*s,27*s,'#00000055');
   if(fx<-60||fx>1260||fy<-60||fy>800)return[fx,fy,s];                  // off screen
   const head=((Math.round((a+cam.yaw)/(Math.PI/16))%32)+32)%32,res=Math.min(9,Math.max(1,Math.ceil(s*1.5*2)/2));
@@ -141,7 +146,7 @@ function robot(x,z,a,st,t){
   return[fx,fy-24*s*Math.cos(cam.pitch),s]
 }
 function focus(){
-  const red=S.robots.filter(r=>r[1]).sort((a,b)=>b[1]-a[1]);if(!red.length){turn('reset');return}
+  const red=S.robots.filter(r=>r[1]===1||r[1]===2).sort((a,b)=>b[1]-a[1]);if(!red.length){turn('reset');return}
   const want=red.filter(r=>r[1]===2),list=want.length?want:red;cam.n=((cam.n??-1)+1)%list.length;cam.follow=list[cam.n][0];cam.zoom=2.3;cam.pitch=.62
 }
 function floor3d(){
@@ -183,9 +188,17 @@ function statsPage(){
    `<section class="panel"><div class="head"><h2>AI</h2></div><table><tr><td>Engine</td><td>${esc(S.engine_name)}</td></tr><tr><td>Diagnoses</td><td>${S.ai.calls}</td></tr><tr><td>Average time</td><td>${S.ai.calls?(S.ai.seconds/S.ai.calls).toFixed(1)+' s':'no AI call yet'}</td></tr><tr><td>Failed, rules used instead</td><td>${S.ai.failures}</td></tr></table></section>`);
 }
 function report(){
-  const s=S.stats,k=S.score,li=(a,e)=>a.length?`<ul>${a.map(i=>`<li>${esc(who(i))}: ${esc(i.cause||i.trace.at(-1)[2])}</li>`).join('')}</ul>`:`<p class="dim">${e}</p>`;
-  put('rep',`<div class="head"><h2>${S.done?'Morning report':'Report so far, '+clock(S.now)}</h2><button onclick="print()">Print</button></div><p>${s.alerts.toLocaleString('en')} alerts became ${s.incidents} incidents, ${s.calls} operator calls and ${s.signoffs} approvals. Agents fixed ${s.resolved}.</p><h3>Do first: still open</h3>${li(S.incidents.filter(i=>!['closed','deferred'].includes(i.status)),'Nothing open.')}<h3>To do this morning</h3>${li(S.incidents.filter(i=>i.status==='deferred'),'Nothing waiting.')}<h3>Handled during the night</h3>${li(S.incidents.filter(i=>i.status==='closed').slice(-10),'Nothing yet.')}`+
-   (k?`<h3>How well it worked (simulation)</h3><p>False alarms per robot: ${(k.false_alarms/240).toFixed(3)}. Critical faults missed: ${k.critical_missed} of ${k.critical}.</p>`:''));
+  const s=S.stats,k=S.score,R=S.report,m=R.missions,FIX={retry:'tried again',restart_sensor:'sensor restarted',relocalise:'found its position',reroute:'took another route',send_to_dock:'sent to the dock',clean_spill:'cleaned the spill'};
+  const li=(a,f,e)=>a.length?`<ul>${a.map(i=>`<li>${f(i)}</li>`).join('')}</ul>`:`<p class="dim">${e}</p>`;
+  const todo=i=>`<b>${esc(who(i))}</b>${i.zone?', '+esc(i.zone):''}: ${esc(i.cause)}. ${esc(i.todo||'Check the robot')}${i.moved?`. <span class="dim">${i.moved} mission${i.moved>1?'s':''} taken over by other robots</span>`:''}`;
+  const now=R.todo.filter(i=>i.status!=='deferred'),later=R.todo.filter(i=>i.status==='deferred');
+  put('rep',`<div class="head"><h2>${S.done?'Morning report':'Report so far, '+clock(S.now)}</h2><button onclick="print()">Print</button></div>
+<h3>Missions</h3>${!m?'<p class="dim">This source sends no missions.</p>':`<p>${m.total?`<b>${m.done} of ${m.total} missions completed</b>, ${m.on_time} on time. `:''}${m.open} open, ${m.at_risk.length} at risk of being late. ${m.moved} moved to another robot.</p>${m.at_risk.length?`<p class="dim">At risk: ${m.at_risk.map(esc).join(', ')}</p>`:''}`}
+<h3>Outstanding: needs a decision or is in progress</h3>${li(now,i=>todo(i)+` <span class="dim">(${esc(STATUS[i.status])})</span>`,'Nothing open.')}
+<h3>Outstanding: repair this morning</h3>${li(later,todo,'Nothing waiting.')}
+<h3>Verified recoveries</h3><p>${R.verified.length} faults fixed without a person and confirmed by telemetry.${R.unverified?` ${R.unverified} more ${S.mode==='replay'?'stopped alerting, but no command was sent':'reported fixed, but not confirmed'}.`:''}</p>${li(R.verified.slice(-10).reverse(),i=>`${clock(i.t)} <b>${esc(who(i))}</b>: ${esc(i.cause)}, ${FIX[i.fix]||esc(i.fix)}, working again after ${i.minutes} min`,'None yet.')}
+<h3>Interruptions</h3><p>${s.alerts.toLocaleString('en')} alerts became ${s.incidents} incidents, ${s.calls} operator calls and ${s.signoffs} approvals.${R.notes?` ${R.notes} minor warnings need no action.`:''}</p>`+
+   (k?`<h3>How well it worked (simulation)</h3><p>Without Sentinel: ${k.robot_alarms} robot alarms. False alarms: ${k.false_alarms}. Critical faults missed: ${k.critical_missed} of ${k.critical}.</p>`:''));
 }
 
 /* ---- chat ---- */
@@ -198,7 +211,7 @@ $('asks').onclick=e=>{const b=e.target.closest('button');if(b)ask(b.textContent)
 function draw(){
   if(!S)return;
   $('clock').textContent=clock(S.now);$('play').textContent=S.done?'Finished':S.playing?'Pause':S.now?'Continue':'Start';$('play').disabled=S.done||S.mode==='live';
-  $('sub').textContent=S.mode==='sim'?'240 simulated robots, fault rates from real logs':S.mode==='replay'?`${S.robots.length} real robots, recorded ${S.day}. Commands are not sent`:'Waiting for events. Commands are shown, not sent';
+  $('sub').textContent=S.mode==='sim'?'240 simulated robots, fault rates from real logs':S.mode==='replay'?`${S.robots.length} real robots, recorded ${S.day}. Commands are not sent`:S.shadow?'Live robots, shadow mode. Commands are shown, not sent':'Live robots. Commands go to the fleet manager';
   for(const[k,v]of[['speed',S.speed],['engine',S.engine],['mode',S.mode==='replay'?'replay:'+S.day:S.mode]])if(document.activeElement!==$(k))$(k).value=v;
   const th=S.incidents.find(i=>i.id===S.thinking);$('ai').className=th?'busy':S.ai.error?'bad':'';
   $('ai').textContent=th?`AI is diagnosing ${who(th)}. The clock waits.`:S.ai.error?'AI problem, rules used: '+S.ai.error.slice(0,60):S.engine_name;
@@ -215,7 +228,7 @@ $('again').onclick=load;$('mode').onchange=()=>{load();$('mode').blur()};
 $('speed').onchange=e=>{post({do:'speed',value:+e.target.value});e.target.blur()};$('engine').onchange=e=>{post({do:'engine',engine:e.target.value});e.target.blur()};
 $('auto').onchange=e=>post({do:'auto',value:+e.target.checked});$('background').onchange=e=>post({do:'background',value:+e.target.checked});
 $('ask').oninput=e=>$('askv').textContent=e.target.value+'%';$('ask').onchange=e=>{post({do:'ask',value:e.target.value/100});e.target.blur()};
-$('faults').innerHTML=Object.entries({path_blocked:'Blocked path',spill:'Spill',lost:'Lost position',camera_hung:'Camera frozen',camera_dead:'Camera broken',wheel_jam:'Wheel jam',wheel_dead:'Wheel motor dead',tank_full:'Waste tank full',battery_low:'Battery low',brush:'Brush fault',contact:'Contact with a person',overheat:'Battery overheating'}).map(([k,v])=>`<button data-k="${k}">${v}</button>`).join('');
+$('faults').innerHTML=Object.entries({path_blocked:'Blocked path',spill:'Spill',lost:'Lost position',camera_hung:'Camera frozen',camera_dead:'Camera broken',wheel_jam:'Wheel jam',wheel_dead:'Wheel motor dead',tank_full:'Waste tank full',battery_low:'Battery low',brush:'Brush fault',contact:'Contact with a person',estop:'Emergency stop pressed',overheat:'Battery overheating'}).map(([k,v])=>`<button data-k="${k}">${v}</button>`).join('');
 $('faults').onclick=e=>{const k=e.target.dataset.k;if(k)post({do:'fault',cause:k})};
 $('calls').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.j)openJob(+b.dataset.j);else post({do:'answer',id:+b.dataset.i,choice:b.dataset.c})};
 $('jobs').onclick=e=>{const b=e.target.closest('[data-j]');if(b)openJob(+b.dataset.j)};

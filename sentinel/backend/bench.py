@@ -6,14 +6,14 @@ from diagnose import Diagnoser, rules
 from night import Night
 from fleet import CAUSES
 
-RIGHT = {'brush': {'defer'}, **{c: set(v.get('fix', ())) or {'call_person'} for c, v in CAUSES.items() if c != 'brush'}}
+RIGHT = {'brush': {'defer'}, 'network': {'wait'}, **{c: set(v.get('fix', ())) or {'call_person'} for c, v in CAUSES.items() if c not in ('brush', 'network')}}
 
 
 def cases(seeds):
     out = []
     for seed in seeds:
         for cause in CAUSES:
-            if cause in ('glitch', 'contact'): continue          # never reach the AI
+            if cause in ('glitch', 'contact', 'estop'): continue          # never reach the AI
             seen = []
             def capture(facts): seen.append(facts); return rules(facts), '', 0
             n = Night(capture, seed=seed * 37, random_faults=False, auto_operator=False)

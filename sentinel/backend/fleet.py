@@ -1,7 +1,8 @@
 """SimPy robot fleet. It plays the robots: they work, fail, send events and accept commands.
 
 The true cause of each fault stays in this file. The supervisor only receives events.
-Fault rates come from real logs (rates.json); those marked 'assumed' are not in the logs."""
+Fault rates come from real logs (rates.json); those marked 'assumed' are not in the logs.
+Missions and the telemetry pattern of each fault are assumptions too."""
 import json, math, pathlib, random
 import simpy
 from events import Event, RESUMED
@@ -29,7 +30,11 @@ CAUSES = {
     'spill':        dict(per_day=8 / 240, every=30, fix={'clean_spill'}, assumed=True),
     'contact':      dict(per_day=1 / 240, every=20, person=True, critical=True, assumed=True),
     'overheat':     dict(per_day=2 / 240, every=60, person=True, critical=True, keeps_working=True, assumed=True),
+    'estop':        dict(per_day=0, every=60, person=True, critical=True, assumed=True),      # only when started by hand
+    'network':      dict(per_day=2 / 240, every=60, clears=(90, 400), assumed=True),
 }
+GROUPS = {'path_blocked': (1, 4), 'network': (3, 5)}      # how many robots nearby are hit as well
+WARN = 300        # s before a fault in which its first signs can show
 FIX_WORKS = .85   # assumed chance that the right command works
 QUIET = 1800      # after a typical burst, a robot only reminds every 30 minutes
 
@@ -38,6 +43,16 @@ class Robot:
     def __init__(self, number, zone, offset):
         self.name, self.zone, self.offset = f'R-{number:03d}', zone, offset
         self.fault, self.worked, self.since, self.battery = None, 0.0, 0.0, random.Random(number).randint(45, 98)
+        self.history, self.jobs, self.settled = [], [], 0.0
+
+
+class Mission:
+    """One area to clean by a deadline. Its work can be split over several robots."""
+    def __init__(self, id, robot, work, due):
+        self.id, self.robot, self.work, self.due, self.parts, self.moved = id, robot, work, due, [], False
+
+    @property
+    def done(self): return max(p['done'] for p in self.parts) if all(p['done'] is not None for p in self.parts) else None
 
 
 class Fault:
@@ -55,9 +70,15 @@ class Fleet:
         self.env, self.rnd, self.emit = simpy.Environment(), random.Random(seed), emit
         self.robots = {r.name: r for r in (Robot(i + 1, f'Zone {i % zones + 1}', (i // zones) / (robots / zones)) for i in range(robots))}
         self.technicians = simpy.Resource(self.env, capacity=technicians)
-        self.faults = []
+        self.faults, self.missions = [], {}
+        plan = random.Random(f'missions {seed}')
+        for r in self.robots.values():                                # three areas per robot; 24 to 96 minutes of spare time
+            total = plan.uniform(6.4, 7.6) * 3600; cuts = sorted(plan.uniform(.25, .75) for _ in range(2)); at = 0
+            for k, share in enumerate((cuts[0], cuts[1] - cuts[0], 1 - cuts[1])):
+                at += share * total; m = Mission(f'M{r.name[2:]}-{k + 1}', r.name, share * total, at + SHIFT - total)
+                self.missions[m.id] = m; self._give(r, m, m.work)
         if random_faults:
-            for cause in CAUSES:
+            for cause in (c for c, v in CAUSES.items() if v['per_day']):
                 self.env.process(self._arrivals(cause))
 
     # ---- faults ----
@@ -72,13 +93,13 @@ class Fleet:
         if not free: return None
         first = self.robots[robot] if robot and not self.robots[robot].fault else self.rnd.choice(free)
         group = [first]
-        if cause == 'path_blocked':
+        if cause in GROUPS:
             near = [r for r in free if r.zone == first.zone and r is not first]
-            group += self.rnd.sample(near, min(len(near), self.rnd.randint(1, 4)))
+            group += self.rnd.sample(near, min(len(near), self.rnd.randint(*GROUPS[cause])))
         f = Fault(self.env, cause, group)
         self.faults.append(f)
         for i, r in enumerate(group):
-            self._stop_clock(r); r.fault = f
+            self._settle(r); self._stop_clock(r); r.fault = f; r.history.append(f)
             self.env.process(self._alerts(f, r, i * 12))
         if 'clears' in CAUSES[cause]:
             self.env.process(self._self_clear(f))
@@ -93,7 +114,7 @@ class Fleet:
         f.end = self.env.now; f.cleared.succeed()
         for r in f.robots:
             if f.cause == 'battery_low': r.battery = 90
-            r.fault, r.since = None, self.env.now
+            self._settle(r); r.fault, r.since = None, self.env.now
             self._send(r, RESUMED, 'Event', 'working again')
 
     def _alerts(self, f, r, delay):
@@ -123,6 +144,8 @@ class Fleet:
         if c == 'wheel_dead': return 'WheelErrorRight', 'Error', 'MotorStuck', dict(tele, wheel_current_a=round(u(11, 15), 1))
         if c == 'spill': return 'FloorWet', 'Warning', 'liquid ahead', dict(tele, obstacle_ahead=False)
         if c == 'contact': return 'CollisionSensorTrigger', 'Fatal', 'bumper pressed, emergency stop', tele
+        if c == 'network': return 'CommunicationError', 'Error', 'link lost', dict(tele, signal_dbm=round(u(-92, -86)))
+        if c == 'estop': return 'WheelErrorRight', 'Warning', 'EmergencyKeyPressed', tele
         # overheating starts as a vague battery warning; only the temperature gives it away
         return 'BatteryWarning', 'Warning', 'abnormal discharge', dict(tele, speed_mps=.5, battery_temp_c=round(42 + age / 40 + u(-1, 1), 1))
 
@@ -155,9 +178,65 @@ class Fleet:
             else:
                 self._send(r, RESUMED, 'Event', 'checked by technician')
 
+    # ---- missions ----
+    def _give(self, r, mission, work):
+        part = dict(mission=mission, left=work, done=None); mission.parts.append(part)
+        r.jobs.append(part); r.jobs.sort(key=lambda p: p['mission'].due)
+
+    @staticmethod
+    def moving(r): return not r.fault or bool(CAUSES[r.fault.cause].get('keeps_working'))
+
+    def _settle(self, r):
+        """Credits the work done since the last look."""
+        t, time = r.settled, self.env.now - r.settled if self.moving(r) else 0
+        while time > 0 and r.jobs:
+            p = r.jobs[0]; used = min(time, p['left']); p['left'] -= used; time -= used; t += used
+            if p['left'] > 1e-6: break
+            p['done'] = t; r.jobs.pop(0)
+        r.settled = self.env.now
+
+    def settle_all(self): [self._settle(r) for r in self.robots.values()]
+
+    def missions_of(self, robot):
+        r = self.robots[robot]; self._settle(r)
+        return [dict(id=p['mission'].id, left=p['left'], due=p['mission'].due) for p in r.jobs]
+
+    def reassign(self, robot, moves, travel):
+        r = self.robots[robot]; self._settle(r)
+        for id in {m['job'] for m in moves}:
+            for p in [p for p in r.jobs if p['mission'].id == id]: r.jobs.remove(p); p['mission'].parts.remove(p)
+            self.missions[id].moved = True
+        for m in moves: h = self.robots[m['to']]; self._settle(h); self._give(h, self.missions[m['job']], m['work'] + travel)
+
+    # ---- telemetry: what the robot's sensors read at any moment up to now ----
+    def telemetry(self, robot, start, end, every=10):
+        r, out = self.robots[robot], []
+        for t in range(max(0, math.ceil(start / every)) * every, int(min(end, self.env.now)) + 1, every):
+            rnd = random.Random(f'{robot} {t}'); u = rnd.uniform
+            s = dict(t=t, speed_mps=round(u(.4, .6), 2), battery_temp_c=round(u(30, 38), 1), wheel_current_a=round(u(1.5, 3), 1), camera_fps=round(u(28, 31)),
+                     camera_usb_present=True, map_match_pct=round(u(85, 98)), signal_dbm=round(u(-62, -50)), obstacle_m=round(u(3, 9), 1), waste_tank_pct=60)
+            for f in r.history:
+                if f.start - WARN <= t and (f.end is None or t < f.end): self._signs(s, f.cause, t - f.start, u)
+            out.append(s)
+        return out
+
+    @staticmethod
+    def _signs(s, c, age, u):
+        """age < 0: first signs before the fault. age >= 0: the fault itself."""
+        on, near = age >= 0, 1 + min(0, age) / WARN                     # near: 0 at five minutes before, 1 at the fault
+        if on and not CAUSES[c].get('keeps_working') and c != 'glitch': s['speed_mps'] = .1 if c == 'wheel_jam' else 0.0
+        if c == 'camera_hung' and on: s['camera_fps'] = 0
+        if c == 'camera_dead': gone = on or (age > -120 and u(0, 1) < .3); s.update(camera_usb_present=not gone, **({'camera_fps': 0} if gone else {}))
+        if c == 'path_blocked' and age > -20: s['obstacle_m'] = round(u(.2, .5), 1)
+        if c == 'lost': s['map_match_pct'] = round(u(5, 35) if on else 92 - 35 * near + u(-4, 4))
+        if c == 'tank_full': s['waste_tank_pct'] = round(min(100, 80 + 18 * near + u(-1, 1)))
+        if c == 'wheel_jam' and on: s['wheel_current_a'] = round(u(5, 8), 1)
+        if c == 'wheel_dead': s['wheel_current_a'] = round(u(11, 15) if on else 2.5 + 6 * near + u(-.5, .5), 1)
+        if c == 'overheat': s['battery_temp_c'] = round(42 + age / (40 if on else 50) + u(-1, 1), 1)
+        if c == 'network': s['signal_dbm'] = round(u(-92, -86) if on else -56 - 22 * near + u(-3, 3))
+
     # ---- position, only for the map ----
     def _stop_clock(self, r): r.worked += self.env.now - r.since; r.since = self.env.now
 
     def distance(self, r):
-        moving = not r.fault or CAUSES[r.fault.cause].get('keeps_working')
-        return r.offset, r.worked + (self.env.now - r.since if moving else 0)
+        return r.offset, r.worked + (self.env.now - r.since if self.moving(r) else 0)

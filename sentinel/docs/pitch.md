@@ -30,17 +30,18 @@ A simple rule is not enough, so it asks an AI model that runs on this computer. 
 "I see why it called me, the evidence, what it proposes, and every step it took. That is the audit trail."
 
 **Close. Click "Send technician". Open "Morning report".**
-"In the morning I do not read a thousand alerts. I read one page: what is open and what can wait."
+"In the morning I do not read a thousand alerts. I read one page: the missions completed, the recoveries confirmed, and what I still have to do."
 
 ## 4. How it works (25 s) — architecture slide
-"Group the alerts. Check the safety rules. Diagnose. Pass an action gate that only allows approved commands.
-Check that the robot really resumed. If not, call a person. Every step is recorded."
+"Correlate the alerts. Check the safety rules. Send in the right specialist agents. Pass an action gate that only allows
+approved commands. Check in the telemetry that the robot really drives. If it needs repair, move its work to other robots.
+Only if that is not enough, call a person, and say how long they have. Every step is recorded."
 
 ## 5. Evidence (20 s)
-"In one simulated 8-hour night with fixed rules, 1,082 alerts became 417 incidents,
-and only 18 calls and 7 approvals reached the operator. None of the 4 critical faults was missed,
-and there were 2 false alarms across 240 robots.
-The robots are simulated; the fault rates come from real robot logs."
+"We simulated 300 nights with 240 robots. On an average night, 442 robot alarms became
+9 calls and 6 approvals for the operator. No critical fault was missed.
+Moving work to other robots cut the calls from 21 to 9, with no more late missions.
+The robots and their telemetry are simulated; the fault rates come from real robot logs."
 
 ## 6. Business and next step (20 s)
 "Our customers are cleaning and facility management companies.
@@ -56,8 +57,8 @@ I have no price or cost figures, so none are in the script. If the jury scores f
 "At [price] per robot per month, a 240-robot site pays [price x 240]. Today it spends [night staff x hourly cost x hours] on watching."
 
 ## Likely questions
-- **Is it real?** The supervisor, safety rules, AI calls, dashboard and audit trail are real. The robots are simulated. No vendor command adapter yet.
-- **Does the AI beat plain rules?** Not proven. It got 9 of 11 test faults with known causes. Over one full night it did not improve the call numbers.
+- **Is it real?** The supervisor, safety rules, AI calls, dashboard and audit trail are real. The robots are simulated. A fleet manager can connect over HTTP, but no real vendor has been connected yet.
+- **Does the AI beat plain rules?** Not proven. On 24 simulated faults with known causes, both chose the right action every time. Real faults will be less clear.
 - **What if the AI is wrong or down?** Safety cases never reach it. Commands must pass the gate. On failure the fixed rules take over.
 - **Real data?** We replay real PUDU robot logs. They do not record true causes, so we cannot score that replay.
 - **Data credit:** Alpay et al. 2026, PUDU Robot Operation Logs, doi 10.57967/hf/8635, CC BY 4.0.
