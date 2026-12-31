@@ -8,7 +8,7 @@ An existing fleet manager connects over HTTP:
   GET  /commands   commands to carry out. Empty in shadow mode, the default. Start with --commands to release them
   POST /commands/results   what became of each command: accepted (asks for permission), then rejected, done or failed
   POST /connection whether the adapter reaches the fleet; also its sign of life"""
-import argparse, collections, json, os, pathlib, queue, re, secrets, threading, time, urllib.request, webbrowser
+import argparse, collections, json, logging, os, pathlib, queue, re, secrets, threading, time, urllib.request, webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 import uvicorn
@@ -31,6 +31,8 @@ from supervisor import Supervisor, TEXT, stop_pressed
 HERE = pathlib.Path(__file__).resolve().parent
 WEB = HERE.parent / 'frontend'
 DB = os.environ.get('SENTINEL_DB', str(HERE / 'audit.db'))
+STALLED = 15            # s without a finished round of the main loop before the operator is told
+TROUBLE = 600           # s an internal error stays on the screen after it last happened
 SILENT = 30             # s without a word from the adapter before the operator is told
 app = FastAPI(); app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost'])
 app.mount('/static', StaticFiles(directory=WEB), name='static')
@@ -43,15 +45,16 @@ class Runner(threading.Thread):
         super().__init__(daemon=True); self.commands = commands
         self.todo, self.snapshot, self.engine, self.speed, self.ask = queue.Queue(), b'{}', engine, 30, .6
         self.auto, self.background = False, True
+        self.beat = time.time()                          # the last finished round
         self.queue = CommandQueue(str(pathlib.Path(DB).with_suffix('.commands.db')))      # one queue for the life of the file, whatever the screen shows
         self.load('sim')
 
     def load(self, mode, day='2025-09-10', seed=None):
         if getattr(self, 'sup', None): self.sup.db.commit(); self.sup.db.close()      # or its open transaction locks the audit trail for the next one
-        self.session, self.link, self.heard = secrets.token_hex(8), None, None      # a new session tells the adapter to send its whole state again
+        self.session, self.link, self.heard, self.trouble = secrets.token_hex(8), None, None, None      # a new session tells the adapter to send its whole state again
         self.mode, self.day, self.playing, self.thinking, self.now = mode, day, mode == 'live', None, 0.0
         self.diagnoser = Diagnoser(self.engine); self.night = self.manager = None; self.pending = []; self.midnight = time.mktime((*time.localtime()[:3], 0, 0, 0, 0, 0, -1))
-        kw = dict(ask_below=self.ask, db=DB, thinking=self.on_thinking)
+        kw = dict(ask_below=self.ask, db=DB, thinking=self.on_thinking, on_error=lambda inc, e: self.failed(f"incident {inc.id} ({', '.join(inc.robots)})", e))
         if mode == 'sim':
             self.night = Night(self.background_diagnose, seed=seed or secrets.randbelow(10**6), auto_operator=self.auto, random_faults=self.background, **kw)
             self.sup, self.end, self.offset = self.night.sup, SHIFT, 22 * 3600
@@ -92,18 +95,45 @@ class Runner(threading.Thread):
     def on_thinking(self, inc):
         pass
 
+    # ---- internal errors: supervision goes on, and the operator is told ----
+    def guard(self, what, work):
+        try: work(); return True
+        except Exception as e: self.failed(what, e); return False
+
+    def failed(self, what, e):
+        now, old, text = time.time(), self.trouble, f'{what}: {type(e).__name__}'
+        new = not old or old['text'] != text or now - old['logged'] > 60       # an error in every round must not fill the log
+        self.trouble = dict(text=text, at=now, logged=now if new else old['logged'])
+        if not new: return
+        logging.error('internal error in %s, going on', what, exc_info=e)
+        try: self.sup.note_fleet(self.now, 'Internal error', f'{text}: {e}'[:300])
+        except Exception: logging.exception('the audit trail cannot be written')
+
+    def health(self):
+        """Read by the web server, not by the main loop, so it also tells when that loop hangs or cannot publish."""
+        clock = lambda t: time.strftime('%H:%M', time.localtime(t)); now, t = time.time(), self.trouble
+        if now - self.beat > STALLED: return f'Sentinel has not updated since {clock(self.beat)}. What you see is out of date. Check the robots yourself'
+        if t and now - t['at'] < TROUBLE: return f"Internal error at {clock(t['at'])} in {t['text']}. {'The simulation stopped. Press Start over' if self.mode == 'sim' and self.end < SHIFT else 'Supervision goes on, but check this yourself'}"
+
     def run(self):
         last = time.monotonic()
         while True:
-            try:
-                while True: self.todo.get_nowait()()
-            except queue.Empty: pass
-            real = time.monotonic()
-            waiting = self.waiting_for_ai()
-            if self.playing:                                  # the simulated clock waits for the AI
-                self.advance(0 if waiting and self.mode != 'live' else min(.2, real - last) * self.speed)
-            self.sup.db.commit()
-            waiting = self.waiting_for_ai(); self.thinking = waiting.id if waiting else None; last = time.monotonic(); self.publish(); time.sleep(.1)
+            last = self.round(last); time.sleep(.1)
+
+    def round(self, last):
+        """One round of the main loop. Each part is guarded on its own: whatever fails, the others still run."""
+        while True:
+            try: work = self.todo.get_nowait()
+            except queue.Empty: break
+            self.guard('a request', work)
+        real = time.monotonic()
+        if self.playing:                                      # the simulated clock waits for the AI
+            dt = 0 if self.waiting_for_ai() and self.mode != 'live' else min(.2, real - last) * self.speed
+            if not self.guard('the supervision', lambda: self.advance(dt)) and self.mode == 'sim': self.playing, self.end = False, self.now      # SimPy cannot go on after an error: this night is over
+        self.guard('the audit trail', lambda: self.sup.db.commit())
+        waiting = self.waiting_for_ai(); self.thinking = waiting.id if waiting else None; last = time.monotonic()
+        if self.guard('the screen', self.publish): self.beat = time.time()
+        return last
 
     def advance(self, dt):
         if self.mode == 'live': self.now = self.wall(); self.sup.tick(self.now); return
@@ -222,7 +252,7 @@ def events(items: list[EventIn]):
     for e in items:                                              # blocks commands at once, before the supervisor gets to it
         if stop_pressed(e): run.queue.press(e.robot)
     def work():
-        for e in items: run.sup.handle(Event(run.wall(), **e.model_dump()))
+        for e in items: run.guard(f'alert {e.code} from {e.robot}', lambda: run.sup.handle(Event(run.wall(), **e.model_dump())))      # one bad alert must not cost the others
         run.names = sorted(set(run.names) | {e.robot for e in items})
     run.todo.put(work); return {'accepted': len(items)}
 
@@ -230,7 +260,7 @@ def events(items: list[EventIn]):
 def to_manager(items, use):
     def work():
         if not run.manager: return                              # the screen was switched in the meantime
-        for x in items: use(run.manager, x, run.wall())
+        for x in items: run.guard(f'data from {x.robot}', lambda: use(run.manager, x, run.wall()))
         run.names = sorted(set(run.names) | {x.robot for x in items})
     run.todo.put(work); return {'accepted': len(items)}
 
@@ -285,7 +315,9 @@ def connection(l: Link):
 
 
 @app.get('/state')
-def state(): return Response(run.snapshot, media_type='application/json')
+def state():
+    health = json.dumps(dict(health=run.health())).encode()
+    return Response(health if run.snapshot == b'{}' else health[:-1] + b', ' + run.snapshot[1:], media_type='application/json')
 
 
 @app.get('/')

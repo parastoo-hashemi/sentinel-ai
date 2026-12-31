@@ -213,7 +213,6 @@ function draw(){
   if(!S)return;
   $('clock').textContent=clock(S.now);$('play').textContent=S.done?'Finished':S.playing?'Pause':S.now?'Continue':'Start';$('play').disabled=S.done||S.mode==='live';
   $('sub').textContent=S.mode==='sim'?'240 simulated robots, fault rates from real logs':S.mode==='replay'?`${S.robots.length} real robots, recorded ${S.day}. Commands are not sent`:S.shadow?'Live robots, shadow mode. Commands are shown, not sent':'Live robots. Commands go to the fleet manager';
-  const c=S.connection;$('link').hidden=!c||c.state==='ok';$('link').textContent=c?c.text:'';
   for(const[k,v]of[['speed',S.speed],['engine',S.engine],['mode',S.mode==='replay'?'replay:'+S.day:S.mode]])if(document.activeElement!==$(k))$(k).value=v;
   const th=S.incidents.find(i=>i.id===S.thinking);$('ai').className=th?'busy':S.ai.error?'bad':'';
   $('ai').textContent=th?`AI is diagnosing ${who(th)}. The clock waits.`:S.ai.error?'AI problem, rules used: '+S.ai.error.slice(0,60):S.engine_name;
@@ -222,7 +221,8 @@ function draw(){
   if($('dlg').open)drawJob();
 }
 function show(p){page=p;for(const e of document.querySelectorAll('.page'))e.classList.toggle('on',e.id===p);for(const b of $('nav').children)b.toggleAttribute('aria-current',false),b.dataset.p===p&&b.setAttribute('aria-current','page');history.replaceState(null,'','#'+p);draw()}
-async function poll(){try{S=await(await fetch('/state')).json();got=performance.now();if(S.stats)draw()}catch(e){$('ai').textContent='Server connection lost';$('ai').className='bad'}setTimeout(poll,300)}
+function warn(){const c=S.connection,t=[S.health,c&&c.state!=='ok'&&c.text].filter(Boolean).join(' · ');$('link').hidden=!t;if($('link').textContent!==t)$('link').textContent=t}
+async function poll(){try{S=await(await fetch('/state')).json();got=performance.now();warn();if(S.stats)draw()}catch(e){$('ai').textContent='Server connection lost';$('ai').className='bad'}setTimeout(poll,300)}
 $('nav').onclick=e=>{const b=e.target.closest('button');if(b)show(b.dataset.p)};
 $('play').onclick=()=>post({do:S.playing?'pause':'play'});
 const load=()=>{const[m,d]=$('mode').value.split(':');filter=null;post({do:'load',mode:m,...(d?{day:d}:{})})};

@@ -24,6 +24,7 @@ SAFETY_STEP = {'CollisionSensorTrigger': 'Check on the person first, then the ro
 BATTERY_LIMIT_C = 60
 STOP_DETAIL = 'EmergencyKeyPressed'   # real robots report the emergency stop as a detail of a wheel error, often as a routine event
 STOP_REASON = 'Emergency stop is pressed'
+BROKEN = 'Sentinel had an internal error with this incident'
 MINOR_CODES = {'SelfStateMonitor': 'Bumps or shaking while driving'}   # warnings only; seen on real robots that keep driving
 ENDED_WAIT = 1800        # s without alerts before an open call is closed, for sources without "working again"
 PATH_CODES = PATH
@@ -65,9 +66,10 @@ class Recovery:
 
 
 class Supervisor:
-    def __init__(self, diagnose, send, reports_resume=True, ask_below=.6, db=':memory:', thinking=lambda inc: None, manager=None):
+    def __init__(self, diagnose, send, reports_resume=True, ask_below=.6, db=':memory:', thinking=lambda inc: None, manager=None, on_error=None):
         self.diagnose, self.send, self.reports_resume, self.ask_below, self.thinking = diagnose, send, reports_resume, ask_below, thinking
         self.manager, self.recovery = manager, Recovery()
+        self.on_error = on_error                  # told about an incident that failed. None: the error is raised, for tests and simulations
         self.incidents, self.open = [], {}        # open: robot name -> incident
         self.stopped = {}                         # robot name -> when its emergency stop was last reported. No commands to these
         self.sent = {}                            # command id -> incident
@@ -215,27 +217,40 @@ class Supervisor:
     def tick(self, now):
         for id in self.manager.expired() if self.manager else (): self.command_result(id, 'expired', now)
         for inc in dict.fromkeys(self.open.values()):
-            if not self.reports_resume and inc.status in ('person', 'technician', 'approval', 'proposed') and now - inc.last_alert > ENDED_WAIT:
-                self.close(inc, now, 'Operator called, alerts ended'); continue
-            if inc.due is None or now < inc.due: continue
-            if inc.status == 'grouping':
-                if all(c in MINOR_CODES for c in inc.codes) and all(e.level == 'Warning' for e in inc.samples):
-                    inc.status, inc.due = 'deferred', None
-                    self.note(inc, now, 'Morning report', MINOR_CODES[inc.codes[0]] + '. Robot keeps working'); continue
-                self.think(inc, now)
-            elif inc.status == 'thinking':
-                if inc.pending:
-                    if not inc.pending.done(): continue
-                    inc.diagnosis, inc.engine, _ = inc.pending.result(); inc.pending = None
-                self.decide(inc, now)
-            elif inc.status == 'verifying': self.verify(inc, now)
-            elif inc.status == 'handover':
-                if self.moved_away(inc): self.wait_for_morning(inc, now)
-                else: self.call(inc, now, 'The fleet manager did not confirm the handover')
-            elif inc.status == 'acting':
-                if not self.reports_resume and inc.last_alert <= inc.acted_at: self.recovered(inc, now); continue
-                if self.carried_out(inc): self.fix_failed(inc, now)
-                else: self.call(inc, now, 'The fleet manager did not collect the fix')
+            try: self.step(inc, now)
+            except Exception as e:                                # one broken incident must not hold up the others
+                if not self.on_error: raise
+                self.on_error(inc, e); self.broken(inc, now)
+
+    def broken(self, inc, now):
+        """Sentinel itself failed on this incident. A person takes over."""
+        inc.pending = None
+        if inc.status in ('closed', 'person', 'technician'): return
+        try: self.call(inc, now, BROKEN)
+        except Exception: inc.status, inc.due, inc.called_at, inc.reason = 'person', None, now, BROKEN      # not even the audit trail works
+
+    def step(self, inc, now):
+        if not self.reports_resume and inc.status in ('person', 'technician', 'approval', 'proposed') and now - inc.last_alert > ENDED_WAIT:
+            return self.close(inc, now, 'Operator called, alerts ended')
+        if inc.due is None or now < inc.due: return
+        if inc.status == 'grouping':
+            if all(c in MINOR_CODES for c in inc.codes) and all(e.level == 'Warning' for e in inc.samples):
+                inc.status, inc.due = 'deferred', None
+                return self.note(inc, now, 'Morning report', MINOR_CODES[inc.codes[0]] + '. Robot keeps working')
+            self.think(inc, now)
+        elif inc.status == 'thinking':
+            if inc.pending:
+                if not inc.pending.done(): return
+                inc.diagnosis, inc.engine, _ = inc.pending.result(); inc.pending = None
+            self.decide(inc, now)
+        elif inc.status == 'verifying': self.verify(inc, now)
+        elif inc.status == 'handover':
+            if self.moved_away(inc): self.wait_for_morning(inc, now)
+            else: self.call(inc, now, 'The fleet manager did not confirm the handover')
+        elif inc.status == 'acting':
+            if not self.reports_resume and inc.last_alert <= inc.acted_at: return self.recovered(inc, now)
+            if self.carried_out(inc): self.fix_failed(inc, now)
+            else: self.call(inc, now, 'The fleet manager did not collect the fix')
 
     def fix_failed(self, inc, now):
         self.recovery.add(inc.tried[-1], False)
