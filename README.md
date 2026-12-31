@@ -91,21 +91,24 @@ Run these from the `sentinel` folder:
 .venv/bin/python backend/replay.py                           # one day of real logs
 .venv/bin/python backend/replay_all.py                       # all days, compared with the service workbook
 .venv/bin/python backend/bench.py rules                      # diagnosis accuracy on known causes
-.venv/bin/python -m pytest -q backend                        # tests
+.venv/bin/python -m pytest -q backend adapter                # tests
 ```
 
 ### Connect a fleet manager
 
-Choose **Live robots** on the screen. The fleet manager then uses four addresses:
+Choose **Live robots** on the screen. A ready adapter, so far with a mock fleet only, is in [`sentinel/adapter/`](sentinel/adapter/README.md): setup, code mapping and the way from shadow mode to a pilot.
+It uses these addresses:
 
 | Address | Purpose |
 |---|---|
 | `POST /events` | Alerts, and `TaskResumed` when a robot works again |
 | `POST /telemetry` | Sensor readings, about every 10 seconds |
 | `POST /missions` | Open missions of each robot. Send again after every change, which also confirms a handover |
-| `GET /commands?after=<last id>` | Commands to carry out |
+| `GET /commands` | Commands nobody has taken yet, each with a permanent id and an expiry time |
+| `POST /commands/results` | Report `accepted` first, and carry the command out only if the answer is `ok`. Then report `rejected`, `done` or `failed` |
+| `POST /connection` | Whether the fleet can be reached. After 30 seconds without any request, the screen shows a warning |
 
-Sentinel starts in shadow mode: it shows commands but releases none. Start the server with `--commands` to release them.
+Sentinel starts in shadow mode: fixes are shown as proposals and never queued. Start the server with `--commands` to release commands. This needs `SENTINEL_TOKEN`.
 
 ```bash
 curl -X POST http://127.0.0.1:8770/events -H 'Content-Type: application/json' \
@@ -122,7 +125,8 @@ Set `SENTINEL_TOKEN` to require `Authorization: Bearer <token>`.
 
 - **Real:** the supervisor, safety rules, local AI calls, mission planner, dashboard, audit trail, fleet manager interface, and fault rates measured from real logs.
 - **Simulated:** the robots, their telemetry and their missions. Fix success, and the spill, contact, overheating and network fault rates, are assumptions.
-- **Not built:** a translator for a specific vendor's fleet manager (the interface has only been tested with test data), user accounts, and remote access. The server listens on this computer only.
+- **Mock only:** the fleet adapter. It has never been connected to a real robot or a vendor's API.
+- **Not built:** the connection to a specific vendor's fleet manager, user accounts, and remote access. The server listens on this computer only.
 - **Not proven:** that the AI does better than plain rules. On the known-cause test, the fixed checks and the local AI agents both choose the right action in 24 of 24 cases. The simulator makes these cases clear, so real faults will be harder.
 
 ## Project layout
@@ -130,6 +134,7 @@ Set `SENTINEL_TOKEN` to require `Authorization: Bearer <token>`.
 | Folder | Contents |
 |---|---|
 | [`sentinel/backend/`](sentinel/backend/) | Supervisor, diagnosis, fleet simulator, log replay, API and tests |
+| [`sentinel/adapter/`](sentinel/adapter/) | Connection to a fleet manager: interface, code mapping and mock fleet |
 | [`sentinel/frontend/`](sentinel/frontend/) | Dashboard in plain HTML, CSS and JavaScript |
 | [`sentinel/docs/`](sentinel/docs/) | Diagrams, figures and pitch notes |
 | [`robot-logs/`](robot-logs/) | Robot operation logs and the script that measures fault rates |

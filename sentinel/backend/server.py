@@ -5,7 +5,9 @@ An existing fleet manager connects over HTTP:
   POST /events     alerts, and TaskResumed when a robot works again
   POST /telemetry  sensor readings, about every 10 s
   POST /missions   the open missions of each robot; send again whenever they change
-  GET  /commands   commands to carry out. Empty in shadow mode, the default. Start with --commands to release them"""
+  GET  /commands   commands to carry out. Empty in shadow mode, the default. Start with --commands to release them
+  POST /commands/results   what became of each command: accepted (asks for permission), then rejected, done or failed
+  POST /connection whether the adapter reaches the fleet; also its sign of life"""
 import argparse, collections, json, os, pathlib, queue, re, secrets, threading, time, urllib.request, webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
@@ -15,6 +17,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from command_queue import CommandQueue
 from diagnose import Diagnoser, unclear
 from agents import AGENTS
 from events import Event
@@ -23,11 +26,12 @@ from fleet_manager import LiveManager
 from night import Night
 from replay import LOG, day_events
 from report import report
-from supervisor import Supervisor, TEXT
+from supervisor import Supervisor, TEXT, stop_pressed
 
 HERE = pathlib.Path(__file__).resolve().parent
 WEB = HERE.parent / 'frontend'
 DB = os.environ.get('SENTINEL_DB', str(HERE / 'audit.db'))
+SILENT = 30             # s without a word from the adapter before the operator is told
 app = FastAPI(); app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost'])
 app.mount('/static', StaticFiles(directory=WEB), name='static')
 AI_WORKER = ThreadPoolExecutor(max_workers=1)     # one AI request at a time; the screen stays responsive
@@ -39,9 +43,12 @@ class Runner(threading.Thread):
         super().__init__(daemon=True); self.commands = commands
         self.todo, self.snapshot, self.engine, self.speed, self.ask = queue.Queue(), b'{}', engine, 30, .6
         self.auto, self.background = False, True
+        self.queue = CommandQueue(str(pathlib.Path(DB).with_suffix('.commands.db')))      # one queue for the life of the file, whatever the screen shows
         self.load('sim')
 
     def load(self, mode, day='2025-09-10', seed=None):
+        if getattr(self, 'sup', None): self.sup.db.commit(); self.sup.db.close()      # or its open transaction locks the audit trail for the next one
+        self.session, self.link, self.heard = secrets.token_hex(8), None, None      # a new session tells the adapter to send its whole state again
         self.mode, self.day, self.playing, self.thinking, self.now = mode, day, mode == 'live', None, 0.0
         self.diagnoser = Diagnoser(self.engine); self.night = self.manager = None; self.pending = []; self.midnight = time.mktime((*time.localtime()[:3], 0, 0, 0, 0, 0, -1))
         kw = dict(ask_below=self.ask, db=DB, thinking=self.on_thinking)
@@ -49,18 +56,30 @@ class Runner(threading.Thread):
             self.night = Night(self.background_diagnose, seed=seed or secrets.randbelow(10**6), auto_operator=self.auto, random_faults=self.background, **kw)
             self.sup, self.end, self.offset = self.night.sup, SHIFT, 22 * 3600
         else:
-            self.manager = LiveManager(self.commands) if mode == 'live' else None
+            self.manager = LiveManager(self.commands, self.queue) if mode == 'live' else None
             self.sup = Supervisor(self.background_diagnose, self.manager.send if self.manager else lambda robot, action: None, reports_resume=mode == 'live', manager=self.manager, **kw)
             self.offset, self.end = 0, 86400 if mode == 'replay' else float('inf')
             if mode == 'replay':
                 self.pending = day_events(day)
                 if self.pending: self.now = max(0.0, self.pending[0].t - 60)    # skip the empty hours before the first log line
-            else: self.now = self.wall()
+            else:
+                self.now = self.wall()
+                if self.manager: self.sup.stopped = {r: self.now for r in self.queue.stops()}      # still pressed until the robot shows otherwise
         self.names = sorted({e.robot for e in self.pending})
 
     def wall(self):
         """Seconds since the midnight before the start. Keeps counting through the next midnight."""
         return time.time() - self.midnight
+
+    def connection(self):
+        """What the operator must know about the way to the robots."""
+        if self.mode != 'live': return None
+        if self.heard is None: return dict(state='none', text='No fleet manager has connected yet')
+        quiet = time.time() - self.heard
+        since = lambda t: time.strftime('%H:%M', time.localtime(t))
+        if quiet > SILENT: return dict(state='silent', text=f'Nothing heard from the fleet adapter since {since(self.heard)}. What you see is out of date')
+        if self.link and not self.link['connected']: return dict(state='lost', text=f"No connection to the fleet manager since {since(self.link['since'])}. What you see is out of date. {self.link['detail']}".strip())
+        return dict(state='ok', text='Fleet manager connected')
 
     def background_diagnose(self, facts):
         d = self.diagnoser
@@ -101,7 +120,7 @@ class Runner(threading.Thread):
 
     def publish(self):
         s, now = self.sup, self.now if self.mode != 'sim' else max(self.now, self.night.fleet.env.now)
-        people = {'person', 'approval', 'technician'}
+        people = {'person', 'approval', 'technician', 'proposed'}
         def state(r):
             i = s.open.get(r)
             return 0 if not i else (3 if i.reason else 0) if i.status == 'deferred' else 2 if i.status in people else 1
@@ -120,7 +139,7 @@ class Runner(threading.Thread):
         called = collections.Counter(int((i.called_at + self.offset) // 3600) % 24 for i in s.incidents if i.called_at is not None)
         outcomes = collections.Counter(i.outcome or 'Still open' for i in s.incidents)
         self.snapshot = json.dumps(dict(background=self.background, outcomes=outcomes, hours=[[h, n, called[h]] for h, n in hours.items()],
-            report=report(s, now, self.night.fleet if self.night else None), shadow=self.mode == 'live' and not self.commands,
+            report=report(s, now, self.night.fleet if self.night else None), shadow=self.mode == 'live' and not self.commands, connection=self.connection(),
             reached=dict(agents=collections.Counter(k for i in s.incidents for k in i.agents), planned=sum(i.plan is not None for i in s.incidents), correlated=sum(len(i.robots) > 1 for i in s.incidents), safety=sum(i.safety for i in s.incidents), diagnosis=sum(i.diagnosis is not None for i in s.incidents),
                          deferred=sum(i.status == 'deferred' for i in s.incidents), acted=sum(i.attempts > 0 for i in s.incidents)),
             mode=self.mode, day=self.day, now=now, offset=self.offset, done=now >= self.end, playing=self.playing, speed=self.speed, auto=self.auto, ask=self.ask, thinking=self.thinking,
@@ -179,6 +198,7 @@ def fleet_only(authorization: str = Header('')):
     token = os.environ.get('SENTINEL_TOKEN')
     if token and not secrets.compare_digest(authorization.encode(), f'Bearer {token}'.encode()): raise HTTPException(401, 'wrong token')
     if run.mode != 'live': raise HTTPException(409, 'switch the screen to live robots first')
+    run.heard = time.time()
 
 
 class Reading(BaseModel):
@@ -199,6 +219,8 @@ class Plan(BaseModel):
 
 @app.post('/events', dependencies=[Depends(fleet_only)])
 def events(items: list[EventIn]):
+    for e in items:                                              # blocks commands at once, before the supervisor gets to it
+        if stop_pressed(e): run.queue.press(e.robot)
     def work():
         for e in items: run.sup.handle(Event(run.wall(), **e.model_dump()))
         run.names = sorted(set(run.names) | {e.robot for e in items})
@@ -224,8 +246,42 @@ def missions(items: list[Plan]):
 
 @app.get('/commands', dependencies=[Depends(fleet_only)])
 def commands(after: int = Query(0, ge=0)):
-    """Commands with an id above `after`. Work in `moves` is in seconds."""
-    return dict(shadow=not run.commands, commands=run.manager.released(after) if run.manager else [])
+    """Commands nobody has taken yet, with an id above `after`. Work in `moves` is in seconds, times are Unix time."""
+    return dict(shadow=not run.commands, queue=run.queue.id, session=run.session, commands=run.manager.released(after) if run.manager else [])
+
+
+class Result(BaseModel):
+    id: int = Field(ge=1); status: Literal['accepted', 'rejected', 'done', 'failed']
+    detail: str = Field('', max_length=300)
+    uncertain: bool = Field(False, description='nobody knows whether the robot got the command')
+
+
+class Results(BaseModel):
+    queue: str = Field(max_length=40); results: list[Result] = Field(max_length=100)
+
+
+@app.post('/commands/results', dependencies=[Depends(fleet_only)])
+def results(r: Results):
+    """Report `accepted` before carrying a command out, and carry it out only if the answer is ok. Each command is given out once."""
+    out = []
+    for x in r.results:
+        why = 'another queue' if r.queue != run.queue.id else 'shadow mode' if x.status == 'accepted' and not run.commands else run.queue.report(x.id, x.status, x.detail)
+        out.append(dict(id=x.id, ok=why is None, reason=why))
+        if why is None: run.todo.put(lambda x=x: run.sup.command_result(x.id, x.status, run.wall(), x.detail, x.uncertain))
+    return dict(results=out)
+
+
+class Link(BaseModel):
+    connected: bool; detail: str = Field('', max_length=200)
+
+
+@app.post('/connection', dependencies=[Depends(fleet_only)])
+def connection(l: Link):
+    old = run.link
+    if not old or old['connected'] != l.connected:
+        run.link = dict(connected=l.connected, detail=l.detail, since=time.time())
+        run.todo.put(lambda: run.sup.note_fleet(run.wall(), 'Connection', 'Fleet manager connected' if l.connected else 'Fleet manager lost. ' + l.detail))
+    return dict(session=run.session)
 
 
 @app.get('/state')
@@ -282,7 +338,10 @@ def chat(m: Question):
 
 
 if __name__ == '__main__':
-    p = argparse.ArgumentParser(); p.add_argument('--engine', default='smart', choices=['rules', 'smart', 'local', 'claude']); p.add_argument('--port', type=int, default=8770); p.add_argument('--commands', action='store_true', help='release commands to the live fleet manager'); p.add_argument('--open', action='store_true'); a = p.parse_args()
-    run = Runner(a.engine, a.commands); run.start()
+    p = argparse.ArgumentParser(); p.add_argument('--engine', default='smart', choices=['rules', 'smart', 'local', 'claude']); p.add_argument('--port', type=int, default=8770); p.add_argument('--commands', action='store_true', help='release commands to the live fleet manager'); p.add_argument('--live', action='store_true', help='start with live robots on the screen'); p.add_argument('--open', action='store_true'); a = p.parse_args()
+    if a.commands and not os.environ.get('SENTINEL_TOKEN'): p.error('--commands needs SENTINEL_TOKEN, so that only your adapter can take commands')
+    run = Runner(a.engine, a.commands)
+    if a.live: run.load('live')
+    run.start()
     if a.open: webbrowser.open(f'http://127.0.0.1:{a.port}')
     uvicorn.run(app, host='127.0.0.1', port=a.port, log_level='warning')

@@ -6,10 +6,11 @@ const api=(path,b)=>fetch(path,{method:'POST',headers:{'Content-Type':'applicati
 const post=async b=>{const r=await api('/control',b);if(!r.ok)alert('That did not work: '+await r.text())};
 const clock=t=>{t=Math.floor(t+S.offset)%86400;return[t/3600,t%3600/60].map(x=>String(Math.floor(x)).padStart(2,'0')).join(':')};
 const who=i=>i.robots.length===1?i.robots[0]:i.robots.length+' robots',pct=x=>Math.round(x*100)+'%';
-const STATUS={grouping:'Grouping alerts',thinking:'Diagnosing',acting:'Agents fixing',approval:'Needs approval',person:'Operator called',technician:'Technician on the way',verifying:'Checking recovery',handover:'Moving its work',deferred:'In morning report',closed:'Closed'};
-const dot=i=>['person','approval','technician'].includes(i.status)?'person':['acting','thinking','verifying','handover'].includes(i.status)?'agents':i.status==='grouping'?'wait':'';
+const STATUS={grouping:'Grouping alerts',thinking:'Diagnosing',acting:'Agents fixing',approval:'Needs approval',person:'Operator called',technician:'Technician on the way',verifying:'Checking recovery',handover:'Moving its work',deferred:'In morning report',proposed:'Fix proposed, not sent',closed:'Closed'};
+const dot=i=>['person','approval','technician','proposed'].includes(i.status)?'person':['acting','thinking','verifying','handover'].includes(i.status)?'agents':i.status==='grouping'?'wait':'';
 const COLOR=['#2bb3b8','#f0a32b','#f0525f','#8793b0'],NAME=['Working','Handled by agents','Waiting for a person','Stopped, work moved'];
 const need=()=>S.incidents.filter(i=>i.status==='person'||i.status==='approval').sort((a,b)=>b.safety-a.safety||(a.act_by??1e12)-(b.act_by??1e12));
+const proposals=()=>S.incidents.filter(i=>i.status==='proposed');
 const stats=()=>S.stats;
 const title=i=>i.safety&&i.reason?i.reason:i.cause||i.codes.join(', ');
 const left=i=>{if(i.act_by==null)return'No estimate';const m=Math.floor((i.act_by-S.now)/60);return i.safety||m<1?'Now':m<60?m+' min':Math.floor(m/60)+' h '+m%60+' min'};
@@ -55,7 +56,7 @@ function drawJob(){
    step('2. Correlation',s==='grouping'?'run':'done',s==='grouping'?'running':'done',`${i.robots.length} robot${i.robots.length>1?'s':''}`)+
    step('3. Safety rules',i.safety?'stop':'done',i.safety?'matched':'passed',i.safety?'AI not asked':'No safety code')+
    step('4. Agents',i.cause?'done':s==='thinking'?'run':'skip',i.cause?pct(i.sure)+' sure':s==='thinking'?'running':'not run',i.cause?`${i.cause}. ${i.agents.join(', ')} (${i.engine})`:i.agents.join(', '))+
-   step('5. Action',i.attempts?(s==='acting'?'run':'done'):s==='approval'?'run':'skip',i.attempts?`${i.attempts} sent`:s==='approval'?'asking':'none',i.proposed||'')+
+   step('5. Action',i.attempts?(s==='acting'?'run':'done'):s==='approval'?'run':s==='proposed'?'done':'skip',i.attempts?`${i.attempts} sent`:s==='approval'?'asking':s==='proposed'?'proposed, not sent':'none',i.proposed||'')+
    step('6. Mission plan',s==='handover'?'run':i.plan?'done':'skip',i.plan?'checked':'not needed',i.plan?`${i.moved.length} of ${i.plan.missions} missions moved`:'')+
    step('7. Operator',s==='person'?'stop':called?'done':'skip',called?'called':'not needed',i.reason||'')+
    step('8. Result',s==='closed'||s==='deferred'?'done':'run',s==='closed'?'closed':'open',(i.outcome||STATUS[s])+(i.verified?'. Confirmed by telemetry':''))+'</div>'+
@@ -70,7 +71,7 @@ function fleet(){
   const n=[0,0,0,0];S.robots.forEach(r=>n[r[1]]++);put('legend',NAME.map((x,k)=>`<i style="background:${COLOR[k]}"></i>${x}: <b>${n[k]}</b>`).join(''));
   const sim=S.mode==='sim';$('causes').hidden=$('simopts').hidden=$('view').hidden=!sim;
   $('auto').checked=S.auto;$('background').checked=S.background;if(document.activeElement!==$('ask'))$('ask').value=S.ask*100;$('askv').textContent=pct(S.ask);
-  put('calls',need().map(i=>`<div class="call ${i.status==='approval'?'ok':''}"><b>${esc(who(i))}</b><p>${esc(title(i))}</p><dl><dt>Time to act</dt><dd><b>${left(i)}</b></dd><dt>Why you</dt><dd>${esc(i.reason)}</dd>${i.evidence?`<dt>Evidence</dt><dd>${esc(i.evidence)} (${pct(i.sure)} sure)</dd>`:''}${i.status==='approval'?`<dt>Proposed</dt><dd>${esc(i.proposed)}</dd>`:i.advice||i.next?`<dt>Do this</dt><dd>${esc(i.advice||i.next)}</dd>`:''}${i.moved.length?`<dt>Missions</dt><dd>${i.moved.length} of ${i.plan.missions} moved to other robots</dd>`:''}<dt>Called</dt><dd>${clock(i.called)}</dd></dl><div class="chips">${(i.status==='approval'?[['approve','Approve'],['reject','Reject']]:[['technician','Send technician'],...(i.safety?[]:[['restart','Restart remotely']]),['dismiss','Dismiss']]).map(([c,t],k)=>`<button data-i="${i.id}" data-c="${c}" class="${k?'':'primary'}">${t}</button>`).join('')}<button data-j="${i.id}">Details</button></div></div>`).join('')||'<div class="empty">No calls waiting.</div>');
+  put('calls',[...need(),...proposals()].map(i=>`<div class="call ${i.status==='approval'||i.status==='proposed'?'ok':''}"><b>${esc(who(i))}</b><p>${esc(title(i))}</p><dl><dt>Time to act</dt><dd><b>${left(i)}</b></dd><dt>Why you</dt><dd>${esc(i.reason)}</dd>${i.evidence?`<dt>Evidence</dt><dd>${esc(i.evidence)} (${pct(i.sure)} sure)</dd>`:''}${i.status==='approval'||i.status==='proposed'?`<dt>Proposed</dt><dd>${esc(i.proposed)}</dd>`:i.advice||i.next?`<dt>Do this</dt><dd>${esc(i.advice||i.next)}</dd>`:''}${i.moved.length?`<dt>Missions</dt><dd>${i.moved.length} of ${i.plan.missions} moved to other robots</dd>`:''}${i.called!=null?`<dt>Called</dt><dd>${clock(i.called)}</dd>`:''}</dl><div class="chips">${(i.status==='approval'?[['approve','Approve'],['reject','Reject']]:[['technician','Send technician'],...(i.safety||i.status==='proposed'?[]:[['restart','Restart remotely']]),['dismiss','Dismiss']]).map(([c,t],k)=>`<button data-i="${i.id}" data-c="${c}" class="${k?'':'primary'}">${t}</button>`).join('')}<button data-j="${i.id}">Details</button></div></div>`).join('')||'<div class="empty">No calls waiting.</div>');
 }
 const cv=$('map'),g=cv.getContext('2d'),AISLES=13,aisle=i=>.05+i*.075,LOOP=[];for(let i=0;i<AISLES;i++){const y=aisle(i);LOOP.push([i%2?.95:.06,y],[i%2?.06:.95,y])}LOOP.push([.025,aisle(AISLES-1)],[.025,aisle(0)]);
 const LEG=LOOP.map((a,i)=>{const b=LOOP[(i+1)%LOOP.length];return[a,b,Math.hypot(b[0]-a[0],b[1]-a[1])]}),LEN=LEG.reduce((n,l)=>n+l[2],0);
@@ -179,7 +180,7 @@ $('view').onclick=e=>{const b=e.target.closest('button');if(b)turn(b.dataset.v)}
 function bars(title,note,rows){const max=Math.max(1,...rows.map(r=>r[1]));return`<section class="panel"><div class="head"><h2>${title}</h2><span>${note}</span></div>${rows.map(([n,v])=>`<div class="hbar" title="${esc(n)}: ${v}"><span>${esc(n)}</span><div><i style="width:${v/max*100}%"></i></div><b>${v.toLocaleString('en')}</b></div>`).join('')||'<p class="dim">Nothing yet.</p>'}</section>`}
 function statsPage(){
   const s=S.stats,sim=S.mode==='sim',k=S.score;
-  put('tiles',[['Log lines read',s.events],['Alerts',s.alerts],['Incidents',s.incidents],['Operator calls and approvals',s.calls+s.signoffs],[sim?'Fixed by agents':'Fix proposed, alerts stopped',s.resolved],['AI diagnoses',S.ai.calls]].map(([n,v])=>`<div class="tile"><b>${v.toLocaleString('en')}</b><span>${n}</span></div>`).join(''));
+  put('tiles',[['Log lines read',s.events],['Alerts',s.alerts],['Incidents',s.incidents],['Operator calls and approvals',s.calls+s.signoffs],S.shadow?['Fixes proposed, not sent',s.proposals]:[S.mode==='replay'?'Fix proposed, alerts stopped':'Fixed by agents',s.resolved],['AI diagnoses',S.ai.calls]].map(([n,v])=>`<div class="tile"><b>${v.toLocaleString('en')}</b><span>${n}</span></div>`).join(''));
   const order=h=>(h-Math.floor(S.offset/3600)+24)%24,hours=[...S.hours].sort((a,b)=>order(a[0])-order(b[0])),hh=h=>String(h).padStart(2,'0')+':00';
   put('charts',bars('From log lines to calls','How much reaches a person',[['Log lines',s.events],['Alerts',s.alerts],['Incidents',s.incidents],['Calls and approvals',s.calls+s.signoffs]])+
    bars('How incidents ended','Count',Object.entries(S.outcomes).sort((a,b)=>b[1]-a[1]))+
@@ -197,7 +198,7 @@ function report(){
 <h3>Outstanding: needs a decision or is in progress</h3>${li(now,i=>todo(i)+` <span class="dim">(${esc(STATUS[i.status])})</span>`,'Nothing open.')}
 <h3>Outstanding: repair this morning</h3>${li(later,todo,'Nothing waiting.')}
 <h3>Verified recoveries</h3><p>${R.verified.length} faults fixed without a person and confirmed by telemetry.${R.unverified?` ${R.unverified} more ${S.mode==='replay'?'stopped alerting, but no command was sent':'reported fixed, but not confirmed'}.`:''}</p>${li(R.verified.slice(-10).reverse(),i=>`${clock(i.t)} <b>${esc(who(i))}</b>: ${esc(i.cause)}, ${FIX[i.fix]||esc(i.fix)}, working again after ${i.minutes} min`,'None yet.')}
-<h3>Interruptions</h3><p>${s.alerts.toLocaleString('en')} alerts became ${s.incidents} incidents, ${s.calls} operator calls and ${s.signoffs} approvals.${R.notes?` ${R.notes} minor warnings need no action.`:''}</p>`+
+<h3>Interruptions</h3><p>${s.alerts.toLocaleString('en')} alerts became ${s.incidents} incidents, ${s.calls} operator calls and ${s.signoffs} approvals.${S.shadow?` ${s.proposals} fixes were proposed and not sent.`:''}${R.notes?` ${R.notes} minor warnings need no action.`:''}</p>`+
    (k?`<h3>How well it worked (simulation)</h3><p>Without Sentinel: ${k.robot_alarms} robot alarms. False alarms: ${k.false_alarms}. Critical faults missed: ${k.critical_missed} of ${k.critical}.</p>`:''));
 }
 
@@ -212,6 +213,7 @@ function draw(){
   if(!S)return;
   $('clock').textContent=clock(S.now);$('play').textContent=S.done?'Finished':S.playing?'Pause':S.now?'Continue':'Start';$('play').disabled=S.done||S.mode==='live';
   $('sub').textContent=S.mode==='sim'?'240 simulated robots, fault rates from real logs':S.mode==='replay'?`${S.robots.length} real robots, recorded ${S.day}. Commands are not sent`:S.shadow?'Live robots, shadow mode. Commands are shown, not sent':'Live robots. Commands go to the fleet manager';
+  const c=S.connection;$('link').hidden=!c||c.state==='ok';$('link').textContent=c?c.text:'';
   for(const[k,v]of[['speed',S.speed],['engine',S.engine],['mode',S.mode==='replay'?'replay:'+S.day:S.mode]])if(document.activeElement!==$(k))$(k).value=v;
   const th=S.incidents.find(i=>i.id===S.thinking);$('ai').className=th?'busy':S.ai.error?'bad':'';
   $('ai').textContent=th?`AI is diagnosing ${who(th)}. The clock waits.`:S.ai.error?'AI problem, rules used: '+S.ai.error.slice(0,60):S.engine_name;

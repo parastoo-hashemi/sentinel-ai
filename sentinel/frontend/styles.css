@@ -36,3 +36,4 @@ dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);bor
 pre{background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:10px;overflow:auto;max-height:260px;font-size:12px}
 .log li{display:grid;grid-template-columns:52px 130px 1fr;gap:10px;padding:6px 0;border-top:1px solid var(--line)}.log{list-style:none;margin:0;padding:0}.log time{color:var(--dim)}.log span{overflow-wrap:anywhere}
 @media(max-width:900px){#panorama.on,#fleet.on{grid-template-columns:minmax(0,1fr);height:auto}#panorama .graph{height:62vh}.grid{grid-template-columns:minmax(0,1fr)}.log li{grid-template-columns:52px 1fr}.log span{grid-column:1/-1}aside .scroll{max-height:420px}nav{margin:0}#ai{margin-left:0}}
+#link{padding:9px 20px;background:var(--red);color:#fff;font-weight:600}#link[hidden]{display:none}

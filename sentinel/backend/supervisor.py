@@ -48,6 +48,7 @@ class Incident:
         self.samples, self.resumed, self.trace, self.last_alert = [], set(), [], ev.t
         self.agents, self.act_by, self.advice, self.verified, self.moved, self.plan = [], None, None, None, [], None
         self.places = {ev.robot: place(ev)}
+        self.commands, self.refused, self.proposal = {}, set(), None      # command id -> what became of it; fixes that were not carried out; shadow mode
 
 
 def place(ev): return (ev.data['x_m'], ev.data['y_m']) if 'x_m' in ev.data and 'y_m' in ev.data else None
@@ -69,7 +70,8 @@ class Supervisor:
         self.manager, self.recovery = manager, Recovery()
         self.incidents, self.open = [], {}        # open: robot name -> incident
         self.stopped = {}                         # robot name -> when its emergency stop was last reported. No commands to these
-        self.stats = dict(events=0, alerts=0, calls=0, signoffs=0, resolved=0, self_cleared=0, commands=0, handed_over=0, verified=0)
+        self.sent = {}                            # command id -> incident
+        self.stats = dict(proposals=0, events=0, alerts=0, calls=0, signoffs=0, resolved=0, self_cleared=0, commands=0, handed_over=0, verified=0)
         self.db = sqlite3.connect(db, check_same_thread=False)
         self.db.execute('create table if not exists audit(t real, incident int, robots text, step text, note text)')
 
@@ -77,12 +79,19 @@ class Supervisor:
         inc.trace.append((t, step, text))
         self.db.execute('insert into audit values(?,?,?,?,?)', (t, inc.id, json.dumps(inc.robots), step, text))
 
+    def note_fleet(self, t, step, text):
+        """For the audit trail only: something that belongs to no incident."""
+        self.db.execute('insert into audit values(?,?,?,?,?)', (t, None, '[]', step, text))
+
+    @property
+    def shadow(self): return bool(self.manager) and not self.manager.can_command
+
     # ---- events in ----
     def handle(self, ev):
         self.stats['events'] += 1
         inc = self.open.get(ev.robot)
         if ev.code == RESUMED:
-            self.stopped.pop(ev.robot, None)
+            self.release(ev.robot)
             if inc:
                 inc.resumed.add(ev.robot)
                 if inc.resumed >= set(inc.robots):
@@ -92,7 +101,7 @@ class Supervisor:
         danger = SAFETY_CODES.get(ev.code)
         if ev.data.get('battery_temp_c', 0) >= BATTERY_LIMIT_C: danger = 'Battery too hot'
         if stop_pressed(ev):
-            self.stopped[ev.robot] = ev.t
+            self.stopped[ev.robot] = ev.t; self.take_back(ev.robot, inc, ev.t)
             if ev.level != 'Event' or (inc and inc.status not in ('deferred', 'person', 'technician')): danger = danger or STOP_REASON
         if ev.level == 'Event' and not danger: return            # routine log line: counted, nothing to do
         self.stats['alerts'] += 1
@@ -112,9 +121,9 @@ class Supervisor:
         if inc.status == 'verifying': inc.status, inc.due = 'acting', ev.t                 # it failed again at once
         inc.samples = (inc.samples + [ev])[-6:]
         if danger and not inc.safety:
-            inc.safety = True; self.note(inc, ev.t, 'Safety rule', danger + '. AI not asked')
+            inc.safety = True; self.note(inc, ev.t, 'Safety rule', danger + '. AI not asked'); self.withdraw(inc, ev.t, danger)
             if inc.status not in ('person', 'technician'): self.call(inc, ev.t, danger)
-        elif new_code and inc.status == 'deferred' and ev.code not in MINOR_CODES:
+        elif new_code and inc.status in ('deferred', 'proposed') and ev.code not in MINOR_CODES:
             inc.status, inc.due = 'grouping', ev.t + GROUP_WAIT; self.note(inc, ev.t, 'Alert', f'New problem {ev.code}. Looking again')
 
     def held(self, robot, now):
@@ -122,16 +131,71 @@ class Supervisor:
         since = self.stopped.get(robot)
         if since is None: return False
         seen = [s['speed_mps'] for s in self.manager.telemetry(robot, max(since + 1, now - VERIFY), now) if 'speed_mps' in s] if self.manager else []
-        if (len(seen) > 1 and min(seen) > 0) or (not self.reports_resume and now - since > ENDED_WAIT): del self.stopped[robot]; return False
+        if (len(seen) > 1 and min(seen) > 0) or (not self.reports_resume and now - since > ENDED_WAIT): self.release(robot); return False
         return True
 
-    def command(self, robot, action, now):
-        """The only way a command leaves. A person may be at a robot with a pressed emergency stop."""
-        if action != 'technician' and self.held(robot, now): return False
-        self.send(robot, action); return True
+    def release(self, robot):
+        self.stopped.pop(robot, None)
+        if self.manager: self.manager.release(robot)
+
+    def command(self, inc, robot, action, now):
+        """The only way a command to a robot leaves. A person may be at a robot with a pressed emergency stop."""
+        if self.shadow or (action != 'technician' and self.held(robot, now)): return False
+        self.track(inc, self.send(robot, action), robot, action); return True
+
+    def track(self, inc, id, robot, action, moves=()):
+        if type(id) is int: self.sent[id] = inc; inc.commands[id] = dict(robot=robot, action=action, jobs={m['job'] for m in moves}, status='queued')
+
+    def withdraw(self, inc, now, why):
+        """Takes back commands of this incident that nobody has taken yet."""
+        ids = [i for i, c in inc.commands.items() if c['status'] == 'queued']
+        for i in self.manager.withdraw(ids, why) if ids else ():
+            inc.commands[i]['status'] = 'withdrawn'; self.not_moved(inc, inc.commands[i]); self.note(inc, now, 'Command result', f'Command {i} withdrawn before it was sent')
+
+    def not_moved(self, inc, command):
+        lost = command['jobs'] & set(inc.moved)
+        if lost: inc.moved = sorted(set(inc.moved) - lost); self.stats['handed_over'] -= len(lost); inc.plan['moved'] = len(inc.moved)
+
+    def take_back(self, robot, own, now):
+        """An emergency stop also stops commands on their way, such as work handed to this robot."""
+        for i in self.manager.stop(robot) if self.manager else ():
+            if self.sent.get(i) is own and own: own.commands[i]['status'] = 'withdrawn'; self.not_moved(own, own.commands[i]); self.note(own, now, 'Command result', f'Command {i} withdrawn: {STOP_REASON.lower()}')
+            else: self.command_result(i, 'withdrawn', now, f'{STOP_REASON.lower()} on {robot}')
+
+    def command_result(self, id, status, now, detail='', uncertain=False):
+        """What became of a command: accepted, rejected, done or failed from the adapter; expired or withdrawn from the queue.
+        `done` only means the command was carried out. Whether it helped is still judged by the robot.
+        `uncertain`: the adapter cannot say whether the robot got the command. It is not repeated and says nothing about the fix."""
+        inc, more = self.sent.get(id), f': {detail}' if detail else ''
+        if not inc: return self.note_fleet(now, 'Command result', f'Command {id} from before the last start {status}{more}')
+        c = inc.commands[id]; c['status'] = status
+        self.note(inc, now, 'Command result', f"Command {id}, {TEXT.get(c['action'], c['action'])}, {c['robot']}: {status}{more}")
+        if inc.status == 'closed' or status == 'done': return
+        if status == 'accepted':                                  # the time to work starts now
+            if inc.status in ('acting', 'handover'): inc.due = max(inc.due, now + (RESULT_WAIT if inc.status == 'acting' else HANDOVER_WAIT))
+            return
+        says = {'rejected': 'The fleet manager rejected', 'expired': 'The fleet manager did not collect', 'withdrawn': 'Safety took back'}.get(status, 'The fleet manager could not finish')
+        if c['action'] == 'reassign':
+            self.not_moved(inc, c)
+            if inc.status in ('handover', 'deferred'): self.call(inc, now, says + ' the handover')
+            elif inc.reason: inc.reason += '. Its work was not moved'
+        elif c['action'] == 'technician': inc.advice = 'Send a technician yourself. ' + says + ' the request'
+        elif inc.status == 'person': inc.reason = says + ' the restart'
+        elif inc.status == 'acting' and c['action'] == inc.tried[-1]:
+            if status == 'failed' and not uncertain:
+                if not any(x['status'] in ('queued', 'accepted') for x in inc.commands.values() if x['action'] == c['action']): self.fix_failed(inc, now)
+                return
+            inc.refused.add(c['action']); inc.attempts -= 1       # not a failed fix: it never ran, or nobody knows
+            if status == 'rejected' and len(inc.robots) == 1: self.think(inc, now)
+            else: self.call(inc, now, 'It is not known whether the robot got the command' if uncertain else says + ' the fix')
+
+    def carried_out(self, inc):
+        """Did a robot get the last fix? Sources that do not number commands are believed."""
+        states = [c['status'] for c in inc.commands.values() if c['action'] == inc.tried[-1]]
+        return not states or any(x in ('accepted', 'done', 'failed') for x in states)
 
     def stop_call(self, inc, now):
-        inc.safety = True; self.note(inc, now, 'Safety rule', STOP_REASON + '. No command sent')
+        inc.safety = True; self.note(inc, now, 'Safety rule', STOP_REASON + '. No command sent'); self.withdraw(inc, now, STOP_REASON)
         self.call(inc, now, STOP_REASON)
 
     def related(self, ev):
@@ -149,8 +213,9 @@ class Supervisor:
 
     # ---- time passes ----
     def tick(self, now):
+        for id in self.manager.expired() if self.manager else (): self.command_result(id, 'expired', now)
         for inc in dict.fromkeys(self.open.values()):
-            if not self.reports_resume and inc.status in ('person', 'technician', 'approval') and now - inc.last_alert > ENDED_WAIT:
+            if not self.reports_resume and inc.status in ('person', 'technician', 'approval', 'proposed') and now - inc.last_alert > ENDED_WAIT:
                 self.close(inc, now, 'Operator called, alerts ended'); continue
             if inc.due is None or now < inc.due: continue
             if inc.status == 'grouping':
@@ -169,10 +234,14 @@ class Supervisor:
                 else: self.call(inc, now, 'The fleet manager did not confirm the handover')
             elif inc.status == 'acting':
                 if not self.reports_resume and inc.last_alert <= inc.acted_at: self.recovered(inc, now); continue
-                self.recovery.add(inc.tried[-1], False)
-                self.note(inc, now, 'Check', f'{TEXT[inc.tried[-1]]}: did not help')
-                if inc.attempts >= MAX_ATTEMPTS: self.need_person(inc, now, f'{inc.attempts} automatic attempts failed')
-                else: self.think(inc, now)
+                if self.carried_out(inc): self.fix_failed(inc, now)
+                else: self.call(inc, now, 'The fleet manager did not collect the fix')
+
+    def fix_failed(self, inc, now):
+        self.recovery.add(inc.tried[-1], False)
+        self.note(inc, now, 'Check', f'{TEXT[inc.tried[-1]]}: did not help')
+        if inc.attempts >= MAX_ATTEMPTS: self.need_person(inc, now, f'{inc.attempts} automatic attempts failed')
+        else: self.think(inc, now)
 
     def build_facts(self, inc, now):
         tele = {}
@@ -198,14 +267,14 @@ class Supervisor:
         d = inc.diagnosis
         if any([self.held(r, now) for r in inc.robots]): return self.stop_call(inc, now)
         self.note(inc, now, 'Diagnosis', f'{d.cause} ({d.confidence:.0%} sure). {d.evidence} [{inc.engine}]')
-        if d.action == 'call_person': return self.need_person(inc, now, 'Needs somebody on site')
+        if d.action == 'call_person': return self.need_person(inc, now, 'The fleet manager rejected the fix' if inc.refused else 'Needs somebody on site')
         if d.confidence < self.ask_below: return self.call(inc, now, 'Diagnosis is not sure enough')
         if d.action == 'defer':
             if reading(inc.facts, 'speed_mps') == 0: return self.need_person(inc, now, 'Robot has stopped')
             inc.status, inc.due = 'deferred', None
             return self.note(inc, now, 'Morning report', 'Robot still works. Can wait')
         if not set(inc.codes) & ALLOWED[d.action]: return self.call(inc, now, f'"{TEXT[d.action]}" is not allowed for this alert')
-        if d.action in inc.tried: return self.need_person(inc, now, 'The same fix already failed')
+        if d.action in inc.tried: return self.need_person(inc, now, 'The fleet manager rejected the fix' if d.action in inc.refused else 'The same fix already failed')
         if self.risky(inc, now, d.action): return
         if len(inc.robots) >= SIGNOFF_ROBOTS and not inc.approved and d.action != 'wait':
             self.stats['signoffs'] += 1
@@ -217,11 +286,19 @@ class Supervisor:
     def act(self, inc, now):
         if any([self.held(r, now) for r in inc.robots]): return self.stop_call(inc, now)
         a = inc.diagnosis.action
+        if self.shadow and a != 'wait': return self.propose(inc, now, a)
         inc.attempts += 1; inc.tried.append(a); inc.status, inc.acted_at = 'acting', now
         inc.due = now + (RESULT_WAIT if self.reports_resume and a != 'wait' else QUIET_WAIT)
         if a == 'wait': return self.note(inc, now, 'Decision', f'Give it up to {QUIET_WAIT // 60} minutes to recover')
-        for r in inc.robots: self.stats['commands'] += self.command(r, a, now)
+        for r in inc.robots: self.stats['commands'] += self.command(inc, r, a, now)
         self.note(inc, now, 'Command', f'{TEXT[a]} (attempt {inc.attempts})')
+
+    def propose(self, inc, now, action):
+        """Shadow mode: nobody carries the fix out, so it can neither work nor fail. It is not an attempt and not a call."""
+        if inc.proposal != action: self.stats['proposals'] += 1
+        inc.status, inc.due, inc.proposal = 'proposed', None, action
+        inc.act_by, inc.advice, inc.reason = self.deadline(inc, now), None, 'Shadow mode: not sent'
+        self.note(inc, now, 'Proposal', f'{TEXT[action]}. Shadow mode, not sent')
 
     # ---- risk of waiting against the chance to recover ----
     def work(self, inc):
@@ -259,7 +336,7 @@ class Supervisor:
             owner = {j['id']: j['robot'] for j in todo}
             for r in inc.robots:
                 mine = [m for m in moves if owner[m['job']] == r]
-                if mine: self.manager.reassign(r, mine)
+                if mine: self.track(inc, self.manager.reassign(r, mine), r, 'reassign', mine)
             inc.moved = sorted({m['job'] for m in moves}); self.stats['handed_over'] += len(inc.moved)
             self.note(inc, now, 'Mission plan', f"{len(inc.moved)} of {len(todo)} missions moved to {', '.join(inc.plan['helpers'])}. Still on time")
         if any(planner.person_can_help([j for j in uncovered if j['robot'] == r], now) for r in inc.robots):
@@ -288,6 +365,8 @@ class Supervisor:
         inc.status = 'acting'; self.recovered(inc, now)
 
     def recovered(self, inc, now):
+        if inc.status == 'proposed': self.stats['self_cleared'] += 1; return self.close(inc, now, 'Recovered, fix was only proposed')
+        if inc.status == 'acting' and not self.carried_out(inc): self.stats['self_cleared'] += 1; return self.close(inc, now, 'Cleared by itself')
         if inc.status == 'acting': self.recovery.add(inc.tried[-1], True)
         if inc.status == 'acting' and inc.tried[-1] == 'wait': self.stats['self_cleared'] += 1; self.close(inc, now, 'Recovered while waiting')
         elif inc.status == 'acting': self.stats['resolved'] += 1; self.close(inc, now, 'Fixed by agents' if self.reports_resume else 'Alerts stopped, fix only proposed')
@@ -295,6 +374,7 @@ class Supervisor:
         else: self.stats['self_cleared'] += 1; self.close(inc, now, 'Cleared by itself')
 
     def close(self, inc, now, outcome):
+        self.withdraw(inc, now, outcome)
         inc.status, inc.outcome, inc.closed_at, inc.due = 'closed', outcome, now, None
         for r in inc.robots:
             if self.open.get(r) is inc: del self.open[r]
@@ -322,12 +402,13 @@ class Supervisor:
             self.note(inc, now, 'Operator', 'Approved' if choice == 'approve' else 'Rejected')
             if choice == 'approve': inc.approved = True; self.act(inc, now)
             else: self.call(inc, now, 'You rejected the proposed fix')
-        elif inc.status == 'person' and choice == 'technician':
+        elif inc.status in ('person', 'proposed') and choice == 'technician':
             inc.status = 'technician'; self.note(inc, now, 'Operator', 'Sent a technician')
-            for r in inc.robots: self.command(r, 'technician', now)
+            for r in inc.robots: self.command(inc, r, 'technician', now)
         elif inc.status == 'person' and choice == 'restart' and not inc.safety and not any([self.held(r, now) for r in inc.robots]):
+            if self.shadow: self.stats['proposals'] += 1; self.note(inc, now, 'Proposal', 'Restart the robot remotely. Shadow mode, not sent'); return True
             self.note(inc, now, 'Operator', 'Restarted the robot remotely')
-            for r in inc.robots: self.command(r, 'restart', now)
-        elif inc.status == 'person' and choice == 'dismiss': self.close(inc, now, 'Dismissed by operator')
+            for r in inc.robots: self.command(inc, r, 'restart', now)
+        elif inc.status in ('person', 'proposed') and choice == 'dismiss': self.close(inc, now, 'Dismissed by operator')
         else: return False
         return True
