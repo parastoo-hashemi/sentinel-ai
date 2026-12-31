@@ -102,7 +102,7 @@ It uses these addresses:
 | Address | Purpose |
 |---|---|
 | `POST /events` | Alerts, and `TaskResumed` when a robot works again |
-| `POST /telemetry` | Sensor readings, about every 10 seconds |
+| `POST /telemetry` | Sensor readings, about every 10 seconds. A battery at 60 °C or more calls the operator, even without an alert |
 | `POST /missions` | Open missions of each robot. Send again after every change, which also confirms a handover |
 | `GET /commands` | Commands nobody has taken yet, each with a permanent id and an expiry time |
 | `POST /commands/results` | Report `accepted` first, and carry the command out only if the answer is `ok`. Then report `rejected`, `done` or `failed` |
@@ -138,7 +138,7 @@ Set `SENTINEL_TOKEN` to require `Authorization: Bearer <token>`.
 | [`sentinel/frontend/`](sentinel/frontend/) | Dashboard in plain HTML, CSS and JavaScript |
 | [`sentinel/docs/`](sentinel/docs/) | Diagrams, figures and pitch notes |
 | [`robot-logs/`](robot-logs/) | Robot operation logs and the script that measures fault rates |
-| [`nightshift-video/`](nightshift-video/) | Pitch film, its source code and a simulator |
+| [`nightshift-video/`](nightshift-video/) | Pitch film and its source code |
 
 Built with Python, FastAPI, SimPy, pandas, SQLite, Ollama and Three.js (pitch film).
 

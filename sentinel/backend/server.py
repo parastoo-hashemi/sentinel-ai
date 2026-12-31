@@ -266,7 +266,9 @@ def to_manager(items, use):
 
 
 @app.post('/telemetry', dependencies=[Depends(fleet_only)])
-def telemetry(items: list[Reading]): return to_manager(items, lambda m, x, now: m.add_telemetry(x.robot, now, x.data, x.zone))
+def telemetry(items: list[Reading]):
+    def use(m, x, now): m.add_telemetry(x.robot, now, x.data, x.zone); run.sup.measured(x.robot, now, x.data, x.zone or m.zones.get(x.robot))
+    return to_manager(items, use)
 
 
 @app.post('/missions', dependencies=[Depends(fleet_only)])

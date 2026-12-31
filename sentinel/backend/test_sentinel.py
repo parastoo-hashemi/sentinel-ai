@@ -134,6 +134,44 @@ def test_fleet_manager_api(monkeypatch, tmp_path):
     r.midnight -= 86400; assert r.wall() > 86400                # a night shift passes midnight
 
 
+# ---- hot battery seen only in the telemetry ----
+def test_hot_battery_in_telemetry_calls_once_without_an_alert():
+    def boom(f): raise AssertionError('AI was asked')
+    s, sent = sup(boom); s.measured('A', 0, dict(battery_temp_c=59.9)); s.measured('A', 5, dict(speed_mps=.5)); assert not s.incidents
+    for t in range(10, 300, 10): s.measured('A', t, dict(battery_temp_c=75.0), 'Z'); s.tick(t)
+    i = s.incidents[0]; assert len(s.incidents) == 1 and s.stats['calls'] == 1 and not sent
+    assert i.status == 'person' and i.safety and i.called_at == i.act_by == 10 and i.zone == 'Z' and 'do not charge' in i.advice
+
+def test_hot_battery_in_telemetry_interrupts_a_fix_and_updates_a_waiting_call():
+    s, _ = sup(ai('restart_sensor')); s.handle(Event(0, 'A', 'LostRGBD')); run(s, 5, 80); assert s.incidents[0].status == 'acting'
+    s.measured('A', 80, dict(battery_temp_c=61)); assert s.incidents[0].status == 'person' and s.incidents[0].reason == 'Battery too hot'
+    s, _ = sup(Diagnoser('rules')); s.handle(Event(0, 'A', 'FullOfSewage')); run(s, 5, 80); i = s.incidents[0]; assert i.status == 'person' and not i.safety
+    s.measured('A', 80, dict(battery_temp_c=61)); assert i.safety and i.reason == 'Battery too hot' and 'do not charge' in i.advice and i.act_by == 80
+    s, _ = sup(ai('retry')); s.handle(stop(0)); s.measured('A', 10, dict(battery_temp_c=61)); assert s.incidents[0].reason == 'Emergency stop is pressed. Battery too hot'
+
+def test_dismissed_hot_battery_calls_again_only_after_it_cooled():
+    s, _ = sup(ai('retry')); s.measured('A', 0, dict(battery_temp_c=65)); assert s.answer(1, 'dismiss', 5)
+    s.measured('A', 10, dict(battery_temp_c=66)); assert len(s.incidents) == 1
+    s.measured('A', 20, dict(battery_temp_c=45)); s.measured('A', 30, dict(battery_temp_c=65)); assert s.stats['calls'] == 2
+
+def test_hot_battery_call_ends_only_after_a_technician_and_a_normal_temperature():
+    s, _ = sup(ai('retry')); s.measured('A', 0, dict(battery_temp_c=65)); s.measured('A', 10, dict(battery_temp_c=35)); assert s.incidents[0].status == 'person'
+    s.answer(1, 'technician', 20); s.measured('A', 30, dict(battery_temp_c=50)); assert s.incidents[0].status == 'technician'
+    s.measured('A', 40, dict(battery_temp_c=35)); assert s.incidents[0].status == 'closed' and not s.open
+
+def test_robot_that_reports_working_with_a_hot_battery_calls_again():
+    s, _ = sup(ai('retry')); s.measured('A', 0, dict(battery_temp_c=65)); s.handle(Event(5, 'A', 'TaskResumed', 'Event')); assert not s.open
+    s.measured('A', 10, dict(battery_temp_c=65)); assert s.open['A'].status == 'person'
+
+def test_hot_battery_over_http(monkeypatch, tmp_path):
+    import server; from fastapi.testclient import TestClient
+    monkeypatch.setattr(server, 'DB', str(tmp_path / 'a.db')); monkeypatch.delenv('SENTINEL_TOKEN', raising=False)
+    server.run = r = server.Runner('rules'); r.load('live'); c = TestClient(server.app, base_url='http://localhost')
+    assert c.post('/telemetry', json=[dict(robot='A', zone='Z', data=dict(battery_temp_c=75.0, speed_mps=.5))]).status_code == 200
+    while not r.todo.empty(): r.todo.get()()
+    assert r.trouble is None and r.sup.incidents[0].status == 'person' and r.sup.incidents[0].zone == 'Z'; r.publish()
+
+
 # ---- emergency stop ----
 def stop(t, robot='A', level='Warning'): return Event(t, robot, 'WheelErrorRight', level, 'EmergencyKeyPressed', zone='Z')
 

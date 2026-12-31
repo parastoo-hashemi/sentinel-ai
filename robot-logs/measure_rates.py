@@ -7,7 +7,7 @@ Active day = a day on which the robot logged anything, self-checks included."""
 import json, pathlib
 import numpy as np, pandas as pd
 HERE = pathlib.Path(__file__).resolve().parent
-OUT = HERE.parent / 'nightshift-video' / 'simulator' / 'rates.js'
+OUT = HERE.parent / 'sentinel' / 'backend' / 'rates.json'
 GAP = 30 * 60
 CLEANERS = {'CC1', 'MT1'}            # models that clean floors
 e = pd.read_parquet(HERE / 'public_robot_logs_error.parquet')
@@ -52,7 +52,4 @@ used = pd.concat([m for m, _ in KINDS.values()], axis=1).any(axis=1)
 left = e[~used & (e.error_level != 'Event')]
 print('\nNot used:', left.groupby(['error_type', 'error_level']).size().sort_values(ascending=False).to_dict())
 meta = dict(source='PUDU Robot Operation Logs (Alpay et al. 2026), CC BY 4.0', doi='10.57967/hf/8635', robots=int(days.robot_id.nunique()), robotDays=int(len(days)), gapMinutes=GAP // 60)
-OUT.write_text('// Written by robot-logs/measure_rates.py. Do not edit by hand.\n(function (root) {\n  const rates = ' +
-               json.dumps(dict(meta=meta, kinds=out), indent=2).replace('\n', '\n  ') +
-               ";\n  if (typeof module !== 'undefined') module.exports = rates; else root.SentinelRates = rates;\n})(this);\n")
-(HERE.parent / 'sentinel' / 'backend' / 'rates.json').write_text(json.dumps(dict(meta=meta, kinds=out), indent=1))
+OUT.write_text(json.dumps(dict(meta=meta, kinds=out), indent=1))

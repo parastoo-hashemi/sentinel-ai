@@ -6,8 +6,8 @@ missions, and can hand work to other robots. Without one it falls back to callin
 import sqlite3, json
 from concurrent.futures import Future
 import planner
-from agents import AGENTS, NETWORK, PATH, SHARED, dispatch, hazard, reading, summary
-from events import RESUMED
+from agents import AGENTS, HOT_C, NETWORK, PATH, SHARED, dispatch, hazard, reading, summary
+from events import Event, RESUMED
 
 GROUP_WAIT = 45          # s, wait for related alerts
 RESULT_WAIT = 150        # s, time a command gets to work
@@ -19,8 +19,9 @@ SAME_CAUSE = 300         # s, alerts of one kind in one area within this time be
 AREA_M = 25              # m, the same if the robots report positions
 HANDOVER_WAIT = 120      # s for the fleet manager to confirm that work was moved
 VERIFY = 30              # s of driving that prove a recovery
-SAFETY_CODES = {'CollisionSensorTrigger': 'Robot touched something', 'FailEscapeBumperStripTrigger': 'Bumper pressed and stuck', 'FallDropV3': 'Robot at a drop'}
-SAFETY_STEP = {'CollisionSensorTrigger': 'Check on the person first, then the robot', 'FailEscapeBumperStripTrigger': 'Look what presses the bumper', 'FallDropV3': 'Pull the robot back from the edge by hand'}
+TOO_HOT = 'BatteryTooHot'  # Sentinel's own code: the telemetry shows it, no robot reported it
+SAFETY_CODES = {TOO_HOT: 'Battery too hot', 'CollisionSensorTrigger': 'Robot touched something', 'FailEscapeBumperStripTrigger': 'Bumper pressed and stuck', 'FallDropV3': 'Robot at a drop'}
+SAFETY_STEP = {TOO_HOT: 'Stop the robot, move it away from people, do not charge it', 'CollisionSensorTrigger': 'Check on the person first, then the robot', 'FailEscapeBumperStripTrigger': 'Look what presses the bumper', 'FallDropV3': 'Pull the robot back from the edge by hand'}
 BATTERY_LIMIT_C = 60
 STOP_DETAIL = 'EmergencyKeyPressed'   # real robots report the emergency stop as a detail of a wheel error, often as a routine event
 STOP_REASON = 'Emergency stop is pressed'
@@ -44,7 +45,7 @@ class Incident:
         self.id, self.t, self.zone, self.robots, self.codes, self.alerts = id, ev.t, ev.zone, [ev.robot], [], 0
         self.status, self.due, self.attempts, self.tried = 'grouping', ev.t + wait, 0, []
         self.diagnosis = self.engine = self.outcome = self.reason = self.called_at = self.closed_at = None
-        self.safety = self.approved = False
+        self.safety = self.approved = self.dismissed = False
         self.pending = self.facts = None
         self.samples, self.resumed, self.trace, self.last_alert = [], set(), [], ev.t
         self.agents, self.act_by, self.advice, self.verified, self.moved, self.plan = [], None, None, None, [], None
@@ -72,6 +73,7 @@ class Supervisor:
         self.on_error = on_error                  # told about an incident that failed. None: the error is raised, for tests and simulations
         self.incidents, self.open = [], {}        # open: robot name -> incident
         self.stopped = {}                         # robot name -> when its emergency stop was last reported. No commands to these
+        self.hot = {}                             # robot name -> incident that tells about its hot battery
         self.sent = {}                            # command id -> incident
         self.stats = dict(proposals=0, events=0, alerts=0, calls=0, signoffs=0, resolved=0, self_cleared=0, commands=0, handed_over=0, verified=0)
         self.db = sqlite3.connect(db, check_same_thread=False)
@@ -127,6 +129,21 @@ class Supervisor:
             if inc.status not in ('person', 'technician'): self.call(inc, ev.t, danger)
         elif new_code and inc.status in ('deferred', 'proposed') and ev.code not in MINOR_CODES:
             inc.status, inc.due = 'grouping', ev.t + GROUP_WAIT; self.note(inc, ev.t, 'Alert', f'New problem {ev.code}. Looking again')
+
+    def measured(self, robot, t, data, zone=None):
+        """A telemetry reading. A battery at the limit calls the operator even if the robot reports no fault."""
+        temp, inc, told = data.get('battery_temp_c'), self.open.get(robot), self.hot.get(robot)
+        if temp is None: return
+        if temp < BATTERY_LIMIT_C:
+            self.hot.pop(robot, None)
+            # nobody reports the end of a fault that only Sentinel saw. Without a technician it stays open: a battery that was too hot needs a look
+            if inc and inc.codes == [TOO_HOT] and inc.status == 'technician' and temp <= HOT_C: self.recovered(inc, t)
+            return
+        if told and (told.status != 'closed' or told.dismissed): return      # the operator knows
+        before = inc.reason if inc and inc.safety else None
+        self.handle(Event(t, robot, TOO_HOT, 'Fatal', f'Battery at {temp:.0f} °C', zone, data))
+        inc = self.hot[robot] = self.open[robot]; hot = SAFETY_CODES[TOO_HOT]
+        inc.reason, inc.advice, inc.act_by = f'{before}. {hot}' if before and before != hot else hot, SAFETY_STEP[TOO_HOT], t      # also if a call for something else was waiting
 
     def held(self, robot, now):
         """Is the emergency stop still pressed? Only a report that the robot works, or driving seen in the telemetry, ends it."""
@@ -424,6 +441,6 @@ class Supervisor:
             if self.shadow: self.stats['proposals'] += 1; self.note(inc, now, 'Proposal', 'Restart the robot remotely. Shadow mode, not sent'); return True
             self.note(inc, now, 'Operator', 'Restarted the robot remotely')
             for r in inc.robots: self.command(inc, r, 'restart', now)
-        elif inc.status in ('person', 'proposed') and choice == 'dismiss': self.close(inc, now, 'Dismissed by operator')
+        elif inc.status in ('person', 'proposed') and choice == 'dismiss': inc.dismissed = True; self.close(inc, now, 'Dismissed by operator')
         else: return False
         return True
