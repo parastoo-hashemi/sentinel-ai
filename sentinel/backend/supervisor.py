@@ -3,8 +3,9 @@
 It sees only events. It never touches the simulator's hidden causes, so the same code runs on
 simulated robots, replayed logs and live robots. With a fleet manager it also sees telemetry and
 missions, and can hand work to other robots. Without one it falls back to calling the person."""
-import sqlite3, json
+import sqlite3, json, secrets
 from concurrent.futures import Future
+from datetime import datetime
 import planner
 from agents import AGENTS, HOT_C, NETWORK, PATH, SHARED, dispatch, hazard, reading, summary
 from events import Event, RESUMED
@@ -67,7 +68,7 @@ class Recovery:
 
 
 class Supervisor:
-    def __init__(self, diagnose, send, reports_resume=True, ask_below=.6, db=':memory:', thinking=lambda inc: None, manager=None, on_error=None):
+    def __init__(self, diagnose, send, reports_resume=True, ask_below=.6, db=':memory:', thinking=lambda inc: None, manager=None, on_error=None, run=None, source='test'):
         self.diagnose, self.send, self.reports_resume, self.ask_below, self.thinking = diagnose, send, reports_resume, ask_below, thinking
         self.manager, self.recovery = manager, Recovery()
         self.on_error = on_error                  # told about an incident that failed. None: the error is raised, for tests and simulations
@@ -77,15 +78,23 @@ class Supervisor:
         self.sent = {}                            # command id -> incident
         self.stats = dict(proposals=0, events=0, alerts=0, calls=0, signoffs=0, resolved=0, self_cleared=0, commands=0, handed_over=0, verified=0)
         self.db = sqlite3.connect(db, check_same_thread=False)
-        self.db.execute('create table if not exists audit(t real, incident int, robots text, step text, note text)')
+        self.run, self.source = run or secrets.token_hex(8), source      # incident numbers start at 1 in every run: only run + incident is unique
+        self.db.execute('create table if not exists audit(t real, incident int, robots text, step text, note text, run text, source text, at text)')
+        have = {c[1] for c in self.db.execute('pragma table_info(audit)')}
+        for column in ('run', 'source', 'at'):    # a file from an older version: its rows stay, without a run
+            if column not in have: self.db.execute(f'alter table audit add column {column} text')
 
     def note(self, inc, t, step, text):
-        inc.trace.append((t, step, text))
-        self.db.execute('insert into audit values(?,?,?,?,?)', (t, inc.id, json.dumps(inc.robots), step, text))
+        inc.trace.append((t, step, text)); self.record(t, inc.id, inc.robots, step, text)
 
     def note_fleet(self, t, step, text):
         """For the audit trail only: something that belongs to no incident."""
-        self.db.execute('insert into audit values(?,?,?,?,?)', (t, None, '[]', step, text))
+        self.record(t, None, [], step, text)
+
+    def record(self, t, incident, robots, step, text):
+        """`t` is the clock of the source, which may be simulated or replayed. `at` is the real date and time of writing."""
+        self.db.execute('insert into audit(t, incident, robots, step, note, run, source, at) values(?,?,?,?,?,?,?,?)',
+                        (t, incident, json.dumps(robots), step, text, self.run, self.source, datetime.now().astimezone().isoformat(timespec='seconds')))
 
     @property
     def shadow(self): return bool(self.manager) and not self.manager.can_command

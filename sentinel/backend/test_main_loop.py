@@ -1,9 +1,9 @@
 """The main loop goes on after an error, and the operator is told."""
-import json, time
+import datetime, json, sqlite3, time
 import pytest, server
 from events import Event
 from fastapi.testclient import TestClient
-from supervisor import BROKEN
+from supervisor import BROKEN, Supervisor
 
 AUTH = {'Authorization': 'Bearer test'}
 
@@ -57,3 +57,17 @@ def test_a_broken_simulation_stops_and_can_be_started_over(r, monkeypatch):
     r.load('sim'); r.playing = True; monkeypatch.setattr(r, 'advance', boom); r.round(0); assert not r.playing and r.now >= r.end and 'Start over' in r.health()
     monkeypatch.undo(); monkeypatch.setattr(server, 'DB', str(r.queue.db.execute('pragma database_list').fetchone()[2]).replace('.commands.db', '.db'))
     r.load('sim'); r.playing = True; r.round(0); assert r.playing and r.health() is None
+
+def test_the_audit_trail_tells_runs_apart(r):
+    def alert(): r.sup.handle(Event(r.now, 'A', 'LostRGBD'))
+    alert(); r.load('live'); alert(); r.load('sim'); alert()
+    rows = r.sup.db.execute("select run, incident, source, at from audit where step='Alert'").fetchall()
+    assert [x[1] for x in rows] == [1, 1, 1] and len({x[0] for x in rows}) == 3 and [x[2] for x in rows] == ['live', 'live', 'sim']
+    assert all(abs((datetime.datetime.now().astimezone() - datetime.datetime.fromisoformat(x[3])).total_seconds()) < 60 for x in rows)
+
+def test_an_audit_trail_from_an_older_version_is_kept(tmp_path):
+    path = str(tmp_path / 'old.db'); db = sqlite3.connect(path)
+    db.execute('create table audit(t real, incident int, robots text, step text, note text)'); db.execute("insert into audit values(1, 1, '[]', 'Alert', 'old')"); db.commit(); db.close()
+    for run in ('one', 'two'):                                # the second start finds the new columns already there
+        s = Supervisor(None, None, db=path, run=run, source='live'); s.note_fleet(2, 'Alert', 'new'); s.db.commit(); s.db.close()
+    db = sqlite3.connect(path); assert db.execute('select note, run, source from audit').fetchall() == [('old', None, None), ('new', 'one', 'live'), ('new', 'two', 'live')]; db.close()

@@ -54,7 +54,7 @@ class Runner(threading.Thread):
         self.session, self.link, self.heard, self.trouble = secrets.token_hex(8), None, None, None      # a new session tells the adapter to send its whole state again
         self.mode, self.day, self.playing, self.thinking, self.now = mode, day, mode == 'live', None, 0.0
         self.diagnoser = Diagnoser(self.engine); self.night = self.manager = None; self.pending = []; self.midnight = time.mktime((*time.localtime()[:3], 0, 0, 0, 0, 0, -1))
-        kw = dict(ask_below=self.ask, db=DB, thinking=self.on_thinking, on_error=lambda inc, e: self.failed(f"incident {inc.id} ({', '.join(inc.robots)})", e))
+        kw = dict(ask_below=self.ask, db=DB, run=self.session, source=f'replay {day}' if mode == 'replay' else mode, thinking=self.on_thinking, on_error=lambda inc, e: self.failed(f"incident {inc.id} ({', '.join(inc.robots)})", e))
         if mode == 'sim':
             self.night = Night(self.background_diagnose, seed=seed or secrets.randbelow(10**6), auto_operator=self.auto, random_faults=self.background, **kw)
             self.sup, self.end, self.offset = self.night.sup, SHIFT, 22 * 3600
